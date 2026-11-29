@@ -107,18 +107,32 @@ test('E3-006: salvar enquanto invalida a mesma memória não cria duplicata inde
 test('E3-006: substituicoes concorrentes preservam uma memória ativa e uma revisão por operação', async (t) => {
   await withStore(t, async (store) => {
     const original = await store.save('substituição concorrente', 'substituição concorrente', context, 'original', [1, 0]);
-    const results = await Promise.allSettled([
+    const replacements = await Promise.all([
       store.replace(original.id, 'solução A', [1, 0]),
       store.replace(original.id, 'solução B', [0.9, 0.1]),
     ]);
-    assert.equal(results.filter((result) => result.status === 'rejected').length, 0);
-    const stored = (await store.listAll()).find((entry) => entry.knowledge.id === original.id);
-    assert.equal(stored?.active, true);
-    assert.ok(stored?.knowledge.response === 'solução A' || stored?.knowledge.response === 'solução B');
-    assert.equal(stored?.knowledge.revision, 2);
-    assert.equal(stored?.knowledge.history?.length, 1);
-    assert.equal(stored?.knowledge.history?.[0]?.response, 'original');
-    assert.equal((await store.findExact('substituição concorrente', context))?.response, stored?.knowledge.response);
+    const [left, right] = replacements;
+    assert.ok(left && right, 'as duas substituições devem ser persistidas');
+    assert.equal(left.response, 'solução A');
+    assert.equal(right.response, 'solução B');
+    const [first, last] = [left, right].sort((a, b) => a.revision! - b.revision!);
+    const initialRevision = original.revision ?? 1;
+    assert.equal(first!.revision, initialRevision + 1);
+    assert.equal(last!.revision, initialRevision + 2);
+
+    const entries = await store.listAll();
+    assert.equal(entries.length, 1);
+    const stored = entries[0]!;
+    assert.equal(stored.active, true);
+    assert.equal(stored.knowledge.id, original.id);
+    assert.equal(stored.knowledge.response, last!.response);
+    assert.equal(stored.knowledge.revision, last!.revision);
+    assert.deepEqual(stored.knowledge.embedding, last!.embedding);
+    assert.deepEqual(stored.knowledge.history?.map(({ response, embedding }) => ({ response, embedding })), [
+      { response: original.response, embedding: original.embedding },
+      { response: first!.response, embedding: first!.embedding },
+    ]);
+    assert.equal((await store.findExact('substituição concorrente', context))?.response, stored.knowledge.response);
   });
 });
 

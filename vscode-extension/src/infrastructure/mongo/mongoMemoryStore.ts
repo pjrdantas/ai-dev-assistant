@@ -186,17 +186,20 @@ export class MongoMemoryStore implements MemoryRepository {
 
   public async replace(id: string, response: string, embedding?: readonly number[]): Promise<LocalKnowledge | undefined> {
     if (containsSensitiveContent(response)) throw new Error('Conteúdo potencialmente sensível não pode ser usado na memória local.');
-    const timestamp = this.now();
-    const current = await (await this.memories()).findOne({ _id: id, active: true });
-    if (current === null) return undefined;
     if (embedding !== undefined) validateEmbedding(embedding);
-    const nextRevision = (current.revision ?? 1) + 1;
     const document = await (await this.memories()).findOneAndUpdate(
-      { _id: id, active: true, revision: current.revision },
-      {
-        $set: { response, ...(embedding === undefined ? {} : { embedding: [...embedding] }), updatedAt: timestamp, revision: nextRevision },
-        $push: { history: { response: current.response, ...(current.embedding === undefined ? {} : { embedding: [...current.embedding] }), updatedAt: (current.updatedAt ?? current.createdAt) } } as Document,
-      },
+      { _id: id, active: true },
+      // All expressions in this stage read the same pre-update document.
+      [{ $set: {
+        history: { $concatArrays: [
+          { $ifNull: ['$history', []] },
+          [{ response: '$response', embedding: '$embedding', updatedAt: { $ifNull: ['$updatedAt', '$createdAt'] } }],
+        ] },
+        revision: { $add: [{ $ifNull: ['$revision', 1] }, 1] },
+        response: { $literal: response },
+        ...(embedding === undefined ? {} : { embedding: { $literal: [...embedding] } }),
+        updatedAt: this.now(),
+      } }],
       { returnDocument: 'after' },
     );
     return document === null ? undefined : mapDocument(document);
