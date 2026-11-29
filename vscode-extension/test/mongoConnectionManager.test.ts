@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { MongoConnectionManager, redactUri, sanitizeDiagnosticText } from '../src/mongoConnectionManager.js';
+import { MongoConnectionManager, redactUri, sanitizeDiagnosticText } from '../src/infrastructure/mongo/mongoConnectionManager.js';
 
 test('reutiliza um único MongoClient e cria índices de forma idempotente', async () => {
   let connects = 0; let memoryIndexes = 0; let interactionIndexes = 0;

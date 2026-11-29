@@ -3,13 +3,13 @@ import { stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { OnnxLocalEmbeddingProvider } = require('../vscode-extension/out/src/localEmbeddingProvider.js');
+const { OnnxLocalEmbeddingProvider } = require('../vscode-extension/out/src/infrastructure/onnx/localEmbeddingProvider.js');
 const modelDirectory = new URL('../vscode-extension/models/paraphrase-multilingual-minilm/', import.meta.url);
 for (const file of ['model.onnx', 'tokenizer.json']) {
   const info = await stat(new URL(file, modelDirectory));
   if (!info.isFile() || info.size === 0) throw new Error(`Asset ONNX inválido: ${file}`);
 }
-const source = await (await import('node:fs/promises')).readFile(new URL('../vscode-extension/src/localEmbeddingProvider.ts', import.meta.url), 'utf8');
+const source = await (await import('node:fs/promises')).readFile(new URL('../vscode-extension/src/infrastructure/onnx/localEmbeddingProvider.ts', import.meta.url), 'utf8');
 if (!source.includes("await import('onnxruntime-web')") || source.includes("import * as ort from 'onnxruntime-web'")) {
   throw new Error('A inicialização ONNX não está lazy.');
 }

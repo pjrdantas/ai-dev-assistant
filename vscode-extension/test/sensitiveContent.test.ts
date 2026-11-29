@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { containsSensitiveContent } from '../src/sensitiveContent.js';
+import { containsSensitiveContent } from '../src/security/sensitiveContent.js';
 
 test('detecta formatos sintéticos de credenciais e tokens estruturados', () => {
   const cases = [

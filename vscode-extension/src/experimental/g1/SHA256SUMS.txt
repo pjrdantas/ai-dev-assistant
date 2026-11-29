@@ -1,0 +1,6 @@
+3fdbf8343bfe34bdc8bbaf11a88af081128a320afa505d564cde97021c211dbc  vscode-extension/src/experimental/g1/catalog.ts
+2a0d0a6443f3dbe536c97295290b21021b6b0a93db45c001472ccbe0f9e92f0e  vscode-extension/src/experimental/g1/index.ts
+d849fbfd9afb2e0527a34763fb2c127dd66726d994732423657749ec1dea712c  vscode-extension/src/experimental/g1/integration.ts
+4643cb4fae32e382f1b436c8cde43502b91ba4ad7f28c47f6e21ecaaf7276f62  vscode-extension/src/experimental/g1/registry.ts
+a714b49e1f36bb014e6495ce5ebbfa58cdd6f72e0411142fbb6b91d271af4594  vscode-extension/src/experimental/g1/router.ts
+8d27d6dac7def94c5ce0fba256fd451a3eb5b3afc6dd1f886debf4520cbe604d  vscode-extension/test/g1-specialist-registry.test.ts

@@ -1,22 +1,165 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { join } from 'node:path';
 import { MongoClient } from 'mongodb';
 import type { Document } from 'mongodb';
 
-import { ProjectContext, ProjectContextProvider } from '../src/contracts.js';
-import { LocalEmbeddingProvider } from '../src/localEmbeddingProvider.js';
-import { LocalMemoryService } from '../src/localMemoryService.js';
-import { MongoConnectionManager, MongoMemoryUnavailableError, MongoSchemaMigrationRequiredError } from '../src/mongoConnectionManager.js';
-import { MongoMemoryStore } from '../src/mongoMemoryStore.js';
-import { MongoInteractionStore } from '../src/mongoInteractionStore.js';
-import { InteractionPromotionService } from '../src/interactionPromotionService.js';
-import { normalizeWorkspacePath, workspaceKey } from '../src/interactionCapture.js';
-import { stripToolReference } from '../src/toolReferenceUtils.js';
+import { ProjectContext, ProjectContextProvider } from '../src/context/projectContextContracts.js';
+import { LocalEmbeddingProvider, OnnxLocalEmbeddingProvider } from '../src/infrastructure/onnx/localEmbeddingProvider.js';
+import { LocalMemoryService } from '../src/knowledge/localMemoryService.js';
+import { projectContextKey } from '../src/infrastructure/file/localMemoryStore.js';
+import { MongoConnectionManager, MongoMemoryUnavailableError } from '../src/infrastructure/mongo/mongoConnectionManager.js';
+import { MongoMemoryStore } from '../src/infrastructure/mongo/mongoMemoryStore.js';
+import { MongoInteractionStore } from '../src/infrastructure/mongo/mongoInteractionStore.js';
+import { InteractionPromotionService } from '../src/interactions/interactionPromotionService.js';
+import { normalizeWorkspacePath, workspaceKey } from '../src/interactions/interactionCapture.js';
+import { stripToolReference } from '../src/copilot/toolReferenceUtils.js';
 
 const SEARCH_MEMORY_TOOL = 'ai-dev-assistant_searchMemory';
 const SAVE_MEMORY_TOOL = 'ai-dev-assistant_saveMemory';
 const testMongoUri = requiredEphemeralMongoUri();
+
+test('MongoDB + MiniLM real: as duas perguntas clamp recuperam a interação COMPLETED sem depender da promoção', async (t) => {
+  const databaseName = `ai_dev_assistant_clamp_${randomUUID().replaceAll('-', '')}`;
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: databaseName });
+  const origin = workspaceKey('C:/workspace-java-clamp')!;
+  const requestA = 'Implemente clamp(int valor, int minimo, int maximo) em Java 21, com intervalo inclusivo, tratamento de limites invertidos e exemplos de uso.';
+  const requestB = 'Preciso de uma função em Java 21 chamada clamp(int valor, int minimo, int maximo). Ela deve manter um número dentro de dois limites, incluindo os extremos. Se receber um valor menor, devolve o mínimo; se ultrapassar o máximo, devolve o máximo; caso contrário, mantém o próprio valor. Se os limites estiverem invertidos, deve lançar IllegalArgumentException. Mostre exemplos para todos esses cenários.';
+  const solution = `public static int clamp(int valor, int minimo, int maximo) {
+  if (minimo > maximo) throw new IllegalArgumentException("limites invertidos");
+  return Math.max(minimo, Math.min(valor, maximo));
+}
+
+Valores menores retornam o mínimo, valores maiores retornam o máximo, os extremos são inclusivos e os exemplos cobrem os três cenários e os limites invertidos.`;
+  try {
+    try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB efêmero indisponível'); return; } throw error; }
+    const interactions = new MongoInteractionStore(connection);
+    const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } = {
+      currentWorkspaceKeys: () => [origin], currentSearchWorkspaceKey: () => origin,
+      async capture() { return { buildTool: 'OTHER', frameworks: [], languages: [{ name: 'JAVA', version: '21' }] }; },
+    };
+    const embeddings = new OnnxLocalEmbeddingProvider(join(process.cwd(), 'models', 'paraphrase-multilingual-minilm'));
+    const store = new MongoMemoryStore(connection);
+    const firstInteractionId = 'clamp-first-interaction';
+    await interactions.save({
+      interactionId: firstInteractionId, sessionId: 'clamp-session', workspaceKey: origin, originalRequest: requestA,
+      status: 'PENDING', createdAt: new Date(),
+      metadata: {
+        captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1',
+        traceDecisionId: 'trace-clamp-first', correlationWorkspaceKey: origin,
+      },
+    });
+    const diagnostics: unknown[] = [];
+    const service = new LocalMemoryService(store, embeddings, provider, (diagnostic) => diagnostics.push(diagnostic), interactions);
+
+    assert.equal((await service.search(requestA)).matchType, 'NONE');
+    const pending = await (await connection.database()).collection('interactions').findOne({ interactionId: firstInteractionId });
+    assert.ok(Array.isArray(pending?.embedding), 'a busca real deve persistir o embedding na interação PENDING');
+    await interactions.finishLatestPending('clamp-session', { response: solution, completedAt: new Date() });
+    const saved = await service.save(requestA, solution, origin);
+    assert.equal(saved.reusedExistingKnowledge, false);
+
+    const second = await service.search(requestB);
+    assert.equal(second.matchType, 'FULL');
+    assert.equal(second.memoryId, saved.memoryId);
+    assert.ok(second.similarity !== undefined && second.similarity < 0.90, `fixture deve exercer confirmação abaixo de 0.90: ${second.similarity}`);
+    const secondDiagnostic = diagnostics.at(-1) as { reason: string; candidates: readonly { memoryId: string }[] };
+    assert.equal(secondDiagnostic.reason, 'SEMANTIC_FULL');
+    assert.ok(secondDiagnostic.candidates.some((candidate) => candidate.memoryId === firstInteractionId), 'a interação COMPLETED deve participar da consulta semântica');
+    assert.equal((await (await connection.database()).collection('memories').countDocuments({ active: true })), 1);
+    assert.equal((await (await connection.database()).collection('interactions').countDocuments({ status: 'COMPLETED' })), 1);
+
+    // A semantic reuse does not create an exact identity for requestB. Capture
+    // requestB as a separate valid COMPLETED interaction before asserting EXACT.
+    await interactions.save({
+      interactionId: 'clamp-second-interaction', sessionId: 'clamp-session-b', workspaceKey: origin, originalRequest: requestB,
+      status: 'PENDING', createdAt: new Date(),
+      metadata: {
+        captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1',
+        traceDecisionId: 'trace-clamp-second', correlationWorkspaceKey: origin,
+      },
+    });
+    await interactions.finishLatestPending('clamp-session-b', { response: solution, completedAt: new Date() });
+    const exact = await service.search(requestB);
+    assert.equal(exact.matchType, 'FULL');
+    assert.equal(exact.similarity, 1);
+    assert.equal(exact.memoryId, 'clamp-second-interaction');
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
+
+test('MongoDB + MiniLM real: A-E distinguem contratos de intervalo e preservam soluções distintas', async (t) => {
+  const databaseName = `ai_dev_assistant_cc_${randomUUID().replaceAll('-', '')}`;
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: databaseName });
+  const origin = workspaceKey('C:/workspace-java-clamp-contract')!;
+  const inclusiveRequest = 'Implemente clamp(int valor, int minimo, int maximo) em Java 21 com intervalo inclusivo, validação minimo > maximo e retorno limitado ao máximo.';
+  const exclusiveRequest = 'Implemente clamp(int valor, int minimo, int maximo) em Java 21 com limite superior exclusivo, validação minimo >= maximo e retorno limitado a maximo - 1.';
+  const inclusiveSolution = 'public static int clamp(int valor, int minimo, int maximo) { if (minimo > maximo) throw new IllegalArgumentException(); return Math.max(minimo, Math.min(valor, maximo)); }';
+  const exclusiveSolution = 'public static int clamp(int valor, int minimo, int maximo) { if (minimo >= maximo) throw new IllegalArgumentException(); return Math.max(minimo, Math.min(valor, maximo - 1)); }';
+  try {
+    try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB efêmero indisponível'); return; } throw error; }
+    const interactions = new MongoInteractionStore(connection);
+    const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } = {
+      currentWorkspaceKeys: () => [origin], currentSearchWorkspaceKey: () => origin,
+      async capture() { return { buildTool: 'OTHER', frameworks: [], languages: [{ name: 'JAVA', version: '21' }] }; },
+    };
+    const service = new LocalMemoryService(
+      new MongoMemoryStore(connection),
+      new OnnxLocalEmbeddingProvider(join(process.cwd(), 'models', 'paraphrase-multilingual-minilm')),
+      provider,
+      undefined,
+      interactions,
+    );
+
+    await service.save(inclusiveRequest, inclusiveSolution, origin);
+    const scenarioA = await service.search(exclusiveRequest);
+    assert.notEqual(scenarioA.matchType, 'FULL');
+
+    await interactions.save({
+      interactionId: 'exclusive-contract', sessionId: 'exclusive-session', workspaceKey: origin, originalRequest: exclusiveRequest,
+      response: exclusiveSolution, status: 'COMPLETED', createdAt: new Date(), completedAt: new Date(),
+      metadata: {
+        captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1',
+        traceDecisionId: 'trace-exclusive-contract', correlationWorkspaceKey: origin,
+      },
+    });
+    const scenarioB = await service.search(exclusiveRequest);
+    assert.equal(scenarioB.matchType, 'FULL');
+    assert.equal(scenarioB.memoryId, 'exclusive-contract');
+
+    await interactions.save({
+      interactionId: 'inclusive-contract', sessionId: 'inclusive-session', workspaceKey: origin, originalRequest: inclusiveRequest,
+      response: inclusiveSolution, status: 'COMPLETED', createdAt: new Date(), completedAt: new Date(),
+      metadata: {
+        captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1',
+        traceDecisionId: 'trace-inclusive-contract', correlationWorkspaceKey: origin,
+      },
+    });
+    const scenarioC = await service.search(inclusiveRequest);
+    assert.equal(scenarioC.matchType, 'FULL');
+    assert.equal(scenarioC.reusableSolution, inclusiveSolution);
+
+    await interactions.save({
+      interactionId: 'distinct-exclusive', sessionId: 'distinct-session', workspaceKey: origin,
+      originalRequest: 'Implemente clamp exclusivo com ifs explícitos', response: exclusiveSolution,
+      status: 'COMPLETED', createdAt: new Date(), completedAt: new Date(),
+      metadata: {
+        captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1',
+        traceDecisionId: 'trace-distinct-exclusive', correlationWorkspaceKey: origin,
+      },
+    });
+    const distinct = await service.search('Implemente clamp exclusivo com ifs explícitos');
+    assert.equal(distinct.matchType, 'FULL');
+    assert.equal(distinct.memoryId, 'distinct-exclusive');
+    assert.notEqual(distinct.memoryId, scenarioB.memoryId);
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
 
 function requiredEphemeralMongoUri(): string {
   const uri = process.env.AI_DEV_ASSISTANT_E3_006_MONGODB_URI?.trim();
@@ -102,8 +245,216 @@ test('MongoDB real: save -> exact e candidato semântico Maven/pom.xml', async (
     assert.equal(await store.invalidate(exact!.id), true);
     assert.equal((await service.search('este projeto utiliza Maven e possui um pom.xml')).matchType, 'NONE');
     await interactions.save({ interactionId: 'interaction-test', sessionId: 'session-test', workspaceKey: 'workspace-test', originalRequest: 'Pergunta literal', status: 'PENDING', createdAt: new Date() });
+    assert.equal(await interactions.recordMemoryMatch('Pergunta literal', 'FULL', ['workspace-test']), true);
     assert.equal(await interactions.finishLatestPending('session-test', { response: 'Resposta capturada', completedAt: new Date() }), true);
     assert.equal((await interactions.statistics('workspace-test')).completed, 1);
+    const fullInteraction = await database.collection('interactions').findOne({ interactionId: 'interaction-test' });
+    assert.deepEqual({
+      originalRequest: fullInteraction?.originalRequest,
+      response: fullInteraction?.response,
+      workspaceKey: fullInteraction?.workspaceKey,
+      status: fullInteraction?.status,
+      memoryMatchType: fullInteraction?.memoryMatchType,
+    }, {
+      originalRequest: 'Pergunta literal',
+      response: 'Resposta capturada',
+      workspaceKey: 'workspace-test',
+      status: 'COMPLETED',
+      memoryMatchType: 'FULL',
+    });
+
+    for (const [index, matchType] of (['PARTIAL', 'NONE'] as const).entries()) {
+      const sessionId = `session-${matchType.toLowerCase()}`;
+      await interactions.save({ interactionId: `interaction-${index}`, sessionId, workspaceKey: 'workspace-test', originalRequest: `Pergunta ${matchType}`, status: 'PENDING', createdAt: new Date(Date.now() + index + 1) });
+      assert.equal(await interactions.recordMemoryMatch(`Pergunta ${matchType}`, matchType, ['workspace-test']), true);
+      assert.equal(await interactions.finishLatestPending(sessionId, { response: `Resposta ${matchType}`, completedAt: new Date() }), true);
+    }
+    const matchTypes = await database.collection('interactions').find({ workspaceKey: 'workspace-test' }).project({ _id: 0, memoryMatchType: 1 }).toArray();
+    assert.deepEqual(matchTypes.map((record) => record.memoryMatchType).sort(), ['FULL', 'NONE', 'PARTIAL']);
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
+
+test('MongoDB real: primeira consulta NONE e repetição exata em nova sessão FULL sem novo embedding', async (t) => {
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: `ai_dev_assistant_context_${randomUUID().replaceAll('-', '')}` });
+  const origin = workspaceKey('C:/workspace-java')!;
+  try {
+    try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB local indisponível'); return; } throw error; }
+    const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } = {
+      currentWorkspaceKeys: () => [origin],
+      currentSearchWorkspaceKey: () => origin,
+      async capture(requestedOrigin?: string) {
+        assert.equal(requestedOrigin, origin);
+        return context;
+      },
+    };
+    let embeddingCalls = 0;
+    const embeddings: LocalEmbeddingProvider = { async generate() { embeddingCalls += 1; return [1, 0]; } };
+    const prompt = 'Explique a configuração Maven deste projeto';
+    const first = new LocalMemoryService(new MongoMemoryStore(connection), embeddings, provider);
+    assert.equal((await first.search(prompt)).matchType, 'NONE');
+    const saved = await first.save(prompt, 'Maven usa o pom.xml deste projeto.');
+    assert.equal(saved.reusedExistingKnowledge, false);
+    const callsAfterSave = embeddingCalls;
+
+    // A fresh service instance models extension restart/new conversation while retaining Mongo data.
+    const restarted = new LocalMemoryService(new MongoMemoryStore(connection), embeddings, provider);
+    const result = await restarted.search(prompt);
+    assert.equal(result.matchType, 'FULL');
+    assert.equal(result.reusableSolution, 'Maven usa o pom.xml deste projeto.');
+    assert.equal(embeddingCalls, callsAfterSave);
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
+
+test('MongoDB real: interaction COMPLETED reutilizável gera FULL/EXACT sem promoção para memories', async (t) => {
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: `ai_dev_assistant_int_${randomUUID().replaceAll('-', '')}` });
+  const origin = workspaceKey('C:/workspace-java')!;
+  try {
+    try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB local indisponível'); return; } throw error; }
+    const interactions = new MongoInteractionStore(connection);
+    await interactions.save({
+      interactionId: 'completed-without-promotion', sessionId: 'session-completed', workspaceKey: origin,
+      originalRequest: 'Como corrigir o build Maven deste projeto',
+      response: 'Atualize o pom.xml e execute mvn test para validar a correção.',
+      status: 'COMPLETED', createdAt: new Date(), completedAt: new Date(), promotionStatus: 'PENDING',
+      metadata: {
+        captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1',
+        traceDecisionId: 'trace-completed-without-promotion', correlationWorkspaceKey: origin,
+      },
+    });
+    const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } = {
+      currentWorkspaceKeys: () => [origin], currentSearchWorkspaceKey: () => origin,
+      async capture() { return context; },
+    };
+    let embeddingCalls = 0;
+    const service = new LocalMemoryService(
+      new MongoMemoryStore(connection),
+      { async generate() { embeddingCalls += 1; return [1, 0]; } },
+      provider,
+      undefined,
+      interactions,
+    );
+
+    const result = await service.search('Como corrigir o build Maven deste projeto');
+
+    assert.equal(result.matchType, 'FULL');
+    assert.equal(result.memoryId, 'completed-without-promotion');
+    assert.match(result.reusableSolution ?? '', /mvn test/);
+    assert.equal(embeddingCalls, 0);
+    assert.equal(await (await connection.database()).collection('memories').countDocuments({ active: true }), 0);
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
+
+test('MongoDB real: interaction COMPLETED sem promoção gera SEMANTIC_FULL com embedding local indexado', async (t) => {
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: `ai_dev_assistant_sem_${randomUUID().replaceAll('-', '')}` });
+  const origin = workspaceKey('C:/workspace-java-semantic')!;
+  try {
+    try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB local indisponível'); return; } throw error; }
+    const interactions = new MongoInteractionStore(connection);
+    await interactions.save({
+      interactionId: 'completed-semantic-without-promotion', sessionId: 'session-semantic', workspaceKey: origin,
+      originalRequest: 'quero configurar cliente HTTP no Spring Boot',
+      response: 'Use RestClient e valide o bean com um teste de contexto.', embedding: [1, 0],
+      status: 'COMPLETED', createdAt: new Date(), completedAt: new Date(), promotionStatus: 'PENDING',
+      metadata: {
+        captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1',
+        traceDecisionId: 'trace-completed-semantic-without-promotion', correlationWorkspaceKey: origin,
+      },
+    });
+    const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } = {
+      currentWorkspaceKeys: () => [origin], currentSearchWorkspaceKey: () => origin,
+      async capture() { return context; },
+    };
+    const service = new LocalMemoryService(
+      new MongoMemoryStore(connection),
+      { async generate() { return [1, 0]; } }, provider, undefined, interactions,
+    );
+    const result = await service.search('como configurar cliente HTTP no Spring Boot');
+    assert.equal(result.matchType, 'FULL');
+    assert.equal(result.memoryId, 'completed-semantic-without-promotion');
+    assert.equal(result.similarity, 1);
+    assert.equal((await (await connection.database()).collection('memories').countDocuments({ active: true })), 0);
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
+
+test('MongoDB real: prefixos ambientais variáveis mantêm fingerprint e FULL sem novo embedding', async (t) => {
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: `ai_dev_assistant_timestamp_${randomUUID().replaceAll('-', '')}` });
+  const origin = workspaceKey('C:/workspace-java')!;
+  try {
+    try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB local indisponível'); return; } throw error; }
+    const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } = {
+      currentWorkspaceKeys: () => [origin],
+      currentSearchWorkspaceKey: () => origin,
+      async capture() { return context; },
+    };
+    let embeddingCalls = 0;
+    const embeddings: LocalEmbeddingProvider = { async generate() { embeddingCalls += 1; return [1, 0]; } };
+    const technical = 'Como funciona DiscountCalculator.applyFixedDiscount?';
+    const promptA = `<current_datetime>2026-11-10T21:51:47.597-03:00</current_datetime>\n\n<system_reminder>ambiente A</system_reminder>\n\n${technical}`;
+    const promptB = `<system_reminder>ambiente B</system_reminder>\r\n <current_datetime>2026-11-10T21:56:35.475-03:00</current_datetime>\n${technical}`;
+    const first = new LocalMemoryService(new MongoMemoryStore(connection), embeddings, provider);
+    assert.equal((await first.search(promptA)).matchType, 'NONE');
+    await first.save(promptA, 'Solução sobre DiscountCalculator');
+    const callsAfterSave = embeddingCalls;
+    const diagnostics: string[] = [];
+    const restarted = new LocalMemoryService(new MongoMemoryStore(connection), embeddings, provider, (diagnostic) => diagnostics.push(diagnostic.promptFingerprint));
+    const cleanResult = await restarted.search(technical);
+    const result = await restarted.search(promptB);
+    assert.equal(cleanResult.matchType, 'FULL');
+    assert.equal(result.matchType, 'FULL');
+    assert.equal(result.similarity, 1);
+    assert.equal(embeddingCalls, callsAfterSave);
+    assert.equal(diagnostics.length, 2);
+    assert.equal(diagnostics[0], diagnostics[1]);
+    assert.equal((await (await connection.database()).collection('memories').countDocuments({ active: true })), 1);
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
+
+test('MongoDB real: legado com caminho Windows e regex literal não envia RegExp PCRE2 em ORIGINAL ou SEMANTIC', async () => {
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: `ai_dev_assistant_pcre2_${randomUUID().replaceAll('-', '')}` });
+  const origin = workspaceKey('C:/workspace-java')!;
+  const request = 'Explique este caminho C:\\Projetos\\App\\src\\Main.java e o regex literal \\d+; acentuação ação.';
+  const storedRequest = `<current_datetime>2026-11-10T21:51:47.597-03:00</current_datetime>\n\n${request}`;
+  try {
+    const database = await connection.database();
+    const timestamp = new Date('2026-01-01T00:00:00.000Z');
+    const memories = database.collection<Document & { readonly _id: string }>('memories');
+    await memories.insertOne({
+      _id: 'legacy-pcre2-regression', schemaVersion: 1, originalRequest: storedRequest,
+      normalizedPrompt: 'prompt legado com timestamp diferente', contextKey: projectContextKey(context),
+      response: 'Solução preservada sem corrupção ou truncamento.', embedding: [1, 0],
+      active: true, createdAt: timestamp, lastUsedAt: timestamp, reuseCount: 0,
+      provenance: 'LEGACY', scope: 'SHARED',
+    });
+    const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } = {
+      currentWorkspaceKeys: () => [origin], currentSearchWorkspaceKey: () => origin,
+      async capture() { return context; },
+    };
+    let embeddingCalls = 0;
+    const service = new LocalMemoryService(new MongoMemoryStore(connection), {
+      async generate() { embeddingCalls += 1; return [1, 0]; },
+    }, provider);
+    for (const queryKind of ['ORIGINAL', 'SEMANTIC'] as const) {
+      const result = await service.search(request, queryKind);
+      assert.equal(result.matchType, 'FULL');
+      assert.equal(result.similarity, 1);
+      assert.equal(result.reusableSolution, 'Solução preservada sem corrupção ou truncamento.');
+    }
+    assert.equal(embeddingCalls, 0);
   } finally {
     try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
     await connection.close();
@@ -286,6 +637,39 @@ test('MongoDB real: busca semântica prefere workspace atual mesmo com compartil
   }
 });
 
+test('MongoDB real: reconcilia contexto incorreto somente com origem e prompt comprovados', async (t) => {
+  const connection = new MongoConnectionManager({ uri: testMongoUri, database: `ai_dev_assistant_ctx_${randomUUID().replaceAll('-', '')}` });
+  const originA = workspaceKey('C:/workspace-a')!;
+  const originB = workspaceKey('C:/workspace-b')!;
+  const oldContext: ProjectContext = { languages: [{ name: 'JAVA', version: '17' }], frameworks: [], buildTool: 'MAVEN' };
+  const provider = (origin: string, currentContext: ProjectContext): ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[]; currentSearchWorkspaceKey: () => string } => ({
+    currentWorkspaceKeys: () => [origin], currentSearchWorkspaceKey: () => origin,
+    async capture(): Promise<ProjectContext> { return currentContext; },
+  });
+  try {
+    try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB local indisponível'); return; } throw error; }
+    const store = new MongoMemoryStore(connection);
+    const old = await store.save('Explique endpoint REST', 'explique endpoint rest', oldContext, 'Resposta reutilizável', [1, 0], { provenance: 'MANUAL', scope: 'SHARED', originWorkspaceKey: originA });
+
+    const incompatibleWorkspace = await new LocalMemoryService(store, { async generate() { return [1, 0]; } }, provider(originB, context)).search('Explique endpoint REST');
+    assert.equal(incompatibleWorkspace.matchType, 'PARTIAL');
+    assert.equal(incompatibleWorkspace.contextCompatible, false);
+
+    const repaired = await new LocalMemoryService(store, { async generate() { return [1, 0]; } }, provider(originA, context)).search('Explique endpoint REST');
+    assert.deepEqual(repaired, { matchType: 'FULL', origin: 'MEMORY', similarity: 1, contextCompatible: true, memoryId: old.id, reusableSolution: 'Resposta reutilizável' });
+    assert.equal((await store.findExact('explique endpoint rest', context, { workspaceKey: originA }))?.id, old.id);
+
+    let embeddingCalls = 0;
+    const nextSession = await new LocalMemoryService(store, { async generate() { embeddingCalls += 1; return [1, 0]; } }, provider(originA, context)).search('Explique endpoint REST');
+    assert.equal(nextSession.matchType, 'FULL');
+    assert.equal(nextSession.similarity, 1);
+    assert.equal(embeddingCalls, 0);
+  } finally {
+    try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
+    await connection.close();
+  }
+});
+
 test('MongoDB real: deduplicação aplica identidade no Mongo e preserva a semântica de acesso', async (t) => {
   const databaseName = `ai_dev_assistant_e3_004_dedup_${randomUUID().replaceAll('-', '')}`;
   const monitoredClient = new MongoClient(testMongoUri, { monitorCommands: true });
@@ -359,7 +743,7 @@ test('MongoDB real: deduplicação aplica identidade no Mongo e preserva a semâ
   }
 });
 
-test('MongoDB real: índice legado bloqueia inicialização sem alterar dados', async (t) => {
+test('MongoDB real: migra índice legado sem perder memórias', async (t) => {
   const connection = new MongoConnectionManager({ uri: testMongoUri, database: `ai_dev_assistant_test_${randomUUID().replaceAll('-', '')}` });
   try {
     let database;
@@ -369,13 +753,15 @@ test('MongoDB real: índice legado bloqueia inicialização sem alterar dados', 
     await memories.insertOne({ _id: 'legacy-index-data', schemaVersion: 2, originalRequest: 'legado', normalizedPrompt: 'legado', contextKey: 'ctx', response: 'preservar', embedding: [1, 0], active: true, createdAt: timestamp, lastUsedAt: timestamp, reuseCount: 0 });
     await memories.createIndex({ normalizedPrompt: 1, contextKey: 1 }, { name: 'memories_active_exact_unique', unique: true, partialFilterExpression: { active: true } });
 
-    await assert.rejects(connection.ensureIndexes(), (error: unknown) => {
-      assert.ok(error instanceof MongoSchemaMigrationRequiredError);
-      assert.match((error as Error).message, /índice legado/);
-      return true;
-    });
+    const result = await connection.migrateLegacyIndexes();
+    assert.deepEqual(result, { status: 'MIGRATED', preservedMemories: 1 });
+    await connection.ensureIndexes();
     assert.equal(await memories.countDocuments({ _id: 'legacy-index-data' }), 1);
     assert.equal((await memories.findOne({ _id: 'legacy-index-data' }))?.response, 'preservar');
+    const migrated = await memories.indexes();
+    assert.deepEqual(migrated.find((index) => index.name === 'memories_active_exact_unique')?.key, {
+      normalizedPrompt: 1, contextKey: 1, provenance: 1, scope: 1, workspaceKey: 1,
+    });
   } finally {
     try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
     await connection.close();

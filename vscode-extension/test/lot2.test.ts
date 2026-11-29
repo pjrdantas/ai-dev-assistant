@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { LocalMemoryService } from '../src/localMemoryService.js';
-import { InteractionPromotionService } from '../src/interactionPromotionService.js';
-import { InteractionRecord, PromotionStatus } from '../src/mongoInteractionStore.js';
-import { ProjectContextProvider } from '../src/contracts.js';
-import { MongoMemoryUnavailableError } from '../src/mongoConnectionManager.js';
-import { MongoMemoryStore } from '../src/mongoMemoryStore.js';
+import { LocalMemoryService } from '../src/knowledge/localMemoryService.js';
+import { InteractionPromotionService } from '../src/interactions/interactionPromotionService.js';
+import { InteractionRecord, PromotionStatus } from '../src/infrastructure/mongo/mongoInteractionStore.js';
+import { ProjectContextProvider } from '../src/context/projectContextContracts.js';
+import { MongoMemoryUnavailableError } from '../src/infrastructure/mongo/mongoConnectionManager.js';
+import { MongoMemoryStore } from '../src/infrastructure/mongo/mongoMemoryStore.js';
 
 const origin = 'workspace-a';
 const provider: ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[] } = {
@@ -47,6 +47,21 @@ test('AUD-08: lease expirado é recuperável e a tentativa excedida é terminal'
   assert.equal(store.releaseCalls, 0);
 });
 
+test('ciclo: FULL é registrado, mas não regrava memória durante promoção automática', async () => {
+  const record: MutableInteraction = {
+    interactionId: 'interaction-full', sessionId: 'session-full', workspaceKey: origin,
+    originalRequest: 'pergunta técnica', response: 'resposta final diferente', status: 'COMPLETED',
+    memoryMatchType: 'FULL', createdAt: new Date(), promotionStatus: 'PENDING',
+  };
+  const store = new LeaseFake(record);
+  const memoryStore = new MemoryFake();
+  const memory = new LocalMemoryService(memoryStore, { async generate() { return [1, 0]; } }, provider);
+  await new InteractionPromotionService(store as never, memory, () => [origin]).promotePending();
+  assert.equal(memoryStore.saveCalls, 0);
+  assert.equal(record.promotionStatus, 'SKIPPED');
+  assert.equal(record.promotionReason, 'FULL_MEMORY_REUSED');
+});
+
 test('AUD-08: erro transitório não perde interação e o quinto retry encerra como FAILED', async () => {
   const record: MutableInteraction = {
     interactionId: 'interaction-3', sessionId: 'session-3', workspaceKey: origin,
@@ -82,6 +97,7 @@ test('AUD-10: busca semântica usa cursor/projeção e mantém top-K determinís
 type MutableInteraction = {
   interactionId: string; sessionId: string; workspaceKey?: string; originalRequest: string; response?: string;
   status: InteractionRecord['status']; createdAt: Date; promotionStatus?: PromotionStatus; promotionReason?: string;
+  memoryMatchType?: InteractionRecord['memoryMatchType'];
   promotionOwner?: string; promotionLeaseUntil?: Date; promotionAttempts?: number;
 };
 

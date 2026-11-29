@@ -66,7 +66,7 @@ jobs:
           unzip -Z1 audit-temporary.vsix | tee vsix-contents.txt
           grep -q '^extension/package.json$' vsix-contents.txt
           grep -q '^extension/agents/ai-dev-assistant.agent.md$' vsix-contents.txt
-          grep -q '^extension/out/src/interactionHookRunner.js$' vsix-contents.txt
+          grep -q '^extension/out/src/interactions/interactionHookRunner.js$' vsix-contents.txt
           grep -q '^extension/models/paraphrase-multilingual-minilm/model.onnx$' vsix-contents.txt
           test ! -e node_modules/.bin/does-not-exist
       - name: Upload validation evidence

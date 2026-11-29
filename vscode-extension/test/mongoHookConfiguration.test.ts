@@ -9,8 +9,10 @@ import { readFileSync, unlinkSync } from 'node:fs';
 import test from 'node:test';
 import { MongoClient } from 'mongodb';
 
-import { installAgentScopedHookRunner } from '../src/interactionHookInstallation.js';
-import { DEFAULT_MONGO_DATABASE, DEFAULT_MONGO_URI, MongoHookConfigurationError, loadMongoHookConfiguration, readMongoHookConfiguration, writeMongoHookConfiguration } from '../src/mongoHookConfiguration.js';
+import { installAgentScopedHookRunner } from '../src/interactions/interactionHookInstallation.js';
+import { formatInteractionCorrelationMarker } from '../src/interactions/interactionCorrelation.js';
+import { workspaceKey } from '../src/interactions/interactionCapture.js';
+import { DEFAULT_MONGO_DATABASE, DEFAULT_MONGO_URI, MongoHookConfigurationError, normalizeMongoHookConfiguration, loadMongoHookConfiguration, readMongoHookConfiguration, writeMongoHookConfiguration } from '../src/infrastructure/mongo/mongoHookConfiguration.js';
 
 test('E3-001: o launcher do hook deve receber a mesma configuração Mongo da extensão', async () => {
   const home = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-e3-001-'));
@@ -50,16 +52,87 @@ test('E3-001: runner captura interação no database temporário configurado', a
     connected = true;
     home = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-e3-001-'));
     const installation = await installAgentScopedHookRunner(home, 'node', 'runner.js', { uri: testMongoUri, database });
-    const runner = join(process.cwd(), 'out', 'src', 'interactionHookRunner.js');
+    const runner = join(process.cwd(), 'out', 'src', 'interactions', 'interactionHookRunner.js');
+    const cwd = 'C:/synthetic/workspace-e3-001';
+    const interactionId = 'synthetic-e3-001-interaction';
+    const correlationWorkspaceKey = workspaceKey(cwd)!;
+    const prompt = 'synthetic E3-001 prompt';
+    const marker = formatInteractionCorrelationMarker({ interactionId, workspaceKey: correlationWorkspaceKey, traceDecisionId: 'synthetic-e3-001-trace', classification: 'NONE' });
+    await client.db(database).collection('interactions').insertOne({
+      interactionId,
+      sessionId: 'synthetic-session',
+      workspaceKey: correlationWorkspaceKey,
+      originalRequest: prompt,
+      status: 'PENDING',
+      createdAt: new Date(),
+      cwd,
+      metadata: { source: 'ChatSessionController' },
+    });
     await new Promise<void>((resolve, reject) => {
       const child = spawn(process.execPath, [runner, '--mongo-config', installation.mongoConfiguration], { stdio: ['pipe', 'pipe', 'pipe'] });
       let stderr = '';
       child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
       child.on('error', reject);
       child.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || `runner exit ${code}`)));
-      child.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'synthetic E3-001 prompt', session_id: 'synthetic-session' }));
+      child.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: `${marker}\n\n${prompt}`, session_id: 'synthetic-session', cwd }));
     });
-    assert.equal(await client.db(database).collection('interactions').countDocuments({ originalRequest: 'synthetic E3-001 prompt' }), 1);
+    assert.equal(await client.db(database).collection('interactions').countDocuments({ originalRequest: prompt }), 1);
+  } finally {
+    if (connected) await client.db(database).dropDatabase();
+    await client.close();
+    if (home !== undefined) await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('E3-012: runner aceita eventos Copilot camelCase, completa resposta e isola workspaces', async () => {
+  const database = `ai_dev_assistant_e3_012_${randomUUID().replaceAll('-', '')}`;
+  const testMongoUri = requiredHookTestMongoUri();
+  const client = new MongoClient(testMongoUri, { serverSelectionTimeoutMS: 1_500, connectTimeoutMS: 1_500 });
+  let home: string | undefined;
+  let connected = false;
+  try {
+    await client.connect();
+    connected = true;
+    home = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-e3-012-'));
+    const installation = await installAgentScopedHookRunner(home, 'node', 'runner.js', { uri: testMongoUri, database });
+    const runner = join(process.cwd(), 'out', 'src', 'interactions', 'interactionHookRunner.js');
+    const cwdA = 'C:/synthetic/workspace-a';
+    const cwdB = 'C:/synthetic/workspace-b';
+    const interactionIdA = 'synthetic-e3-012-interaction-a';
+    const interactionIdB = 'synthetic-e3-012-interaction-b';
+    const workspaceA = workspaceKey(cwdA)!;
+    const workspaceB = workspaceKey(cwdB)!;
+    const promptA = 'pergunta do workspace A';
+    const promptB = 'pergunta do workspace B';
+    await client.db(database).collection('interactions').insertMany([
+      { interactionId: interactionIdA, sessionId: 'camel-session-a', workspaceKey: workspaceA, originalRequest: promptA, status: 'PENDING', createdAt: new Date(), cwd: cwdA, metadata: { source: 'ChatSessionController' } },
+      { interactionId: interactionIdB, sessionId: 'camel-session-b', workspaceKey: workspaceB, originalRequest: promptB, status: 'PENDING', createdAt: new Date(), cwd: cwdB, metadata: { source: 'ChatSessionController' } },
+    ]);
+    const markerA = formatInteractionCorrelationMarker({ interactionId: interactionIdA, workspaceKey: workspaceA, traceDecisionId: 'synthetic-e3-012-trace-a', classification: 'NONE' });
+    const markerB = formatInteractionCorrelationMarker({ interactionId: interactionIdB, workspaceKey: workspaceB, traceDecisionId: 'synthetic-e3-012-trace-b', classification: 'NONE' });
+    const run = (event: object) => new Promise<void>((resolve, reject) => {
+      const child = spawn(process.execPath, [runner, '--mongo-config', installation.mongoConfiguration], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let stderr = '';
+      child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.on('error', reject);
+      child.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || `runner exit ${code}`)));
+      child.stdin.end(JSON.stringify(event));
+    });
+    const transcript = join(home, 'transcript.jsonl');
+    await writeFile(transcript, '{"role":"assistant","content":"resposta final do workspace A"}\n', 'utf8');
+    await run({ sessionId: 'camel-session-a', prompt: `${markerA}\n\n${promptA}`, timestamp: Date.now(), cwd: cwdA });
+    const pending = await client.db(database).collection('interactions').findOne({ sessionId: 'camel-session-a' });
+    assert.equal(pending?.status, 'PENDING');
+    await run({ sessionId: 'camel-session-a', transcriptPath: transcript, stopReason: 'end_turn', stop_hook_active: false, timestamp: Date.now(), cwd: cwdA });
+    const completed = await client.db(database).collection('interactions').findOne({ sessionId: 'camel-session-a' });
+    assert.equal(completed?.status, 'COMPLETED');
+    assert.equal(completed?.response, 'resposta final do workspace A');
+    assert.notEqual(completed?.workspaceKey, undefined);
+
+    await run({ sessionId: 'camel-session-b', prompt: `${markerB}\n\n${promptB}`, timestamp: Date.now(), cwd: cwdB });
+    const records = await client.db(database).collection('interactions').find({}).toArray();
+    assert.equal(records.length, 2);
+    assert.notEqual(records.find((record) => record.sessionId === 'camel-session-a')?.workspaceKey, records.find((record) => record.sessionId === 'camel-session-b')?.workspaceKey);
   } finally {
     if (connected) await client.db(database).dropDatabase();
     await client.close();
@@ -68,7 +141,7 @@ test('E3-001: runner captura interação no database temporário configurado', a
 });
 
 test('E3-005: stdin acima do limite encerra a captura sem ecoar conteúdo', async () => {
-  const runner = join(process.cwd(), 'out', 'src', 'interactionHookRunner.js');
+  const runner = join(process.cwd(), 'out', 'src', 'interactions', 'interactionHookRunner.js');
   const result = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [runner], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
@@ -105,7 +178,7 @@ test('E3-005: transcript acima do limite marca RESPONSE_UNAVAILABLE sem persisti
       originalRequest: 'synthetic E3-005 request',
     });
 
-    const runner = join(process.cwd(), 'out', 'src', 'interactionHookRunner.js');
+    const runner = join(process.cwd(), 'out', 'src', 'interactions', 'interactionHookRunner.js');
     await new Promise<void>((resolve, reject) => {
       const child = spawn(process.execPath, [runner, '--mongo-config', installation.mongoConfiguration], { stdio: ['pipe', 'pipe', 'pipe'] });
       let stderr = '';
@@ -155,7 +228,7 @@ test('E3-001: configuração inválida falha explicitamente sem cair silenciosam
 });
 
 test('E3-001: o runner não deve resolver URI/database por ambiente ou defaults próprios', async () => {
-  const runner = await readFile(join(process.cwd(), 'src', 'interactionHookRunner.ts'), 'utf8');
+  const runner = await readFile(join(process.cwd(), 'src', 'interactions', 'interactionHookRunner.ts'), 'utf8');
   assert.doesNotMatch(runner, /AI_DEV_ASSISTANT_MONGODB_(URI|DATABASE)/);
   assert.doesNotMatch(runner, /mongodb:\/\/127\.0\.0\.1:27017|ai_dev_assistant/);
 });
@@ -167,7 +240,7 @@ test('E3-001: a extensão e o runner compartilham as Settings Mongo sem duplicar
   assert.match(extension, /DEFAULT_MONGO_DATABASE/);
   assert.match(extension, /readConfiguration: mongoConfiguration/);
   assert.match(extension, /syncInstalledHook:[\s\S]*installAgentScopedHookRunner/);
-  assert.match(await readFile(join(process.cwd(), 'src', 'interactionHookRunner.ts'), 'utf8'), /loadMongoHookConfiguration/);
+  assert.match(await readFile(join(process.cwd(), 'src', 'interactions', 'interactionHookRunner.ts'), 'utf8'), /loadMongoHookConfiguration/);
 });
 
 test('E3-001: URI com credenciais sintéticas fica somente no snapshot protegido e não nos launchers', async () => {
@@ -288,7 +361,7 @@ test('E3-001: alias SDDL LA só resolve para o SID comprovado da conta Administr
 
 test('E3-001: validação de ACL usa SIDs e não depende do idioma do Windows', async (t) => {
   if (process.platform !== 'win32') { t.skip('ACL NTFS requer Windows'); return; }
-  const source = await readFile(join(process.cwd(), 'src', 'mongoHookConfiguration.ts'), 'utf8');
+  const source = await readFile(join(process.cwd(), 'src', 'infrastructure', 'mongo', 'mongoHookConfiguration.ts'), 'utf8');
   assert.match(source, /S-1-5-18/);
   assert.match(source, /S-1-5-32-544/);
   assert.doesNotMatch(source, /['"](?:Administrators|Administradores|SYSTEM|SISTEMA|USERDOMAIN|USERNAME)['"]/);
@@ -340,7 +413,7 @@ test('E3-001: falha da limpeza do temporário relança a falha de ACL, preserva 
 });
 
 test('E3-001: runner rejeita --mongo-config ausente ou sem argumento e não usa o default', async () => {
-  const runner = join(process.cwd(), 'out', 'src', 'interactionHookRunner.js');
+  const runner = join(process.cwd(), 'out', 'src', 'interactions', 'interactionHookRunner.js');
   for (const args of [[], ['--mongo-config']]) {
     const result = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [runner, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -352,5 +425,29 @@ test('E3-001: runner rejeita --mongo-config ausente ou sem argumento e não usa 
     });
     assert.equal(result.code, 0);
     assert.match(result.stderr, /exige --mongo-config com um caminho explícito/);
+  }
+});
+
+test('v0.1.14: a base legada é redirecionada sem consultar ou alterar seus dados', async () => {
+  assert.equal(DEFAULT_MONGO_DATABASE, 'ai_dev_assistant_v2');
+  assert.deepEqual(
+    normalizeMongoHookConfiguration({ uri: DEFAULT_MONGO_URI, database: 'ai_dev_assistant' }),
+    { uri: DEFAULT_MONGO_URI, database: 'ai_dev_assistant_v2' },
+  );
+  assert.deepEqual(
+    normalizeMongoHookConfiguration({ uri: DEFAULT_MONGO_URI, database: 'ai_dev_assistant_v2' }),
+    { uri: DEFAULT_MONGO_URI, database: 'ai_dev_assistant_v2' },
+  );
+  assert.deepEqual(
+    normalizeMongoHookConfiguration({ uri: DEFAULT_MONGO_URI, database: 'synthetic_isolated_database' }),
+    { uri: DEFAULT_MONGO_URI, database: 'synthetic_isolated_database' },
+  );
+  const home = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-legacy-snapshot-'));
+  const snapshot = join(home, 'mongodb-config.json');
+  try {
+    await writeFile(snapshot, JSON.stringify({ schemaVersion: 1, uri: DEFAULT_MONGO_URI, database: 'ai_dev_assistant' }));
+    assert.deepEqual(await readMongoHookConfiguration(snapshot), { uri: DEFAULT_MONGO_URI, database: 'ai_dev_assistant_v2' });
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });

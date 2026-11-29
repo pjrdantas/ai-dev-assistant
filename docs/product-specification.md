@@ -1,60 +1,26 @@
 # Especificação do produto — AI Dev Assistant
 
-## Visão
+## Escopo
 
-O AI Dev Assistant é um único VSIX que contribui um Custom Agent nativo ao GitHub
-Copilot Chat do VS Code. O GitHub Copilot é a única IA do produto; o modelo é escolhido
-pelo usuário no seletor nativo do Copilot.
+O produto é um único VSIX para Visual Studio Code. A WebView local aiDevAssistant.view é a entrada do produto para consultar memória, apresentar resultados e autorizar ações. O GitHub Copilot é a única IA generativa. Seu chat, seletor de modelos, modos Ask, Agent e Plan e ferramentas nativas permanecem disponíveis. O Custom Agent é contribuído como integração interna e fica oculto do seletor.
 
-O agente conserva as capacidades nativas apropriadas para desenvolvimento: descoberta e
-pesquisa no workspace, leitura de arquivos, edição de múltiplos arquivos, terminal,
-build e testes, conforme permissões normais do VS Code. Não há backend, serviço próprio,
-WebView de chat, chat paralelo próprio ou daemon empacotado. A extensão pode contribuir
-um container nativo de administração na Activity Bar, com TreeView, sem interface de
-conversa própria. MongoDB local é um
-pré-requisito externo para persistir a memória.
+A alternativa A do [ADS-003](ads-003-architecture-decision-register.md) autoriza publicar a WebView existente sem migração ou ampliação. A central administrativa permanece nativa. Não há provedor ou seletor de modelos próprio, novo chat, backend, serviço de IA adicional, integração direta com outros LLMs ou daemon empacotado. MongoDB local é requisito externo de persistência.
 
-## Memória local
+## Memória e recuperação
 
-Antes de produzir uma nova solução técnica, o agente deve chamar
-`searchMemory`. A ferramenta pesquisa MongoDB local: primeiro por correspondência exata
-e, apenas se necessário, por similaridade local
-com ONNX/WebAssembly. Ela classifica o resultado em `FULL`, `PARTIAL` ou `NONE` e não
-chama IA nem internet.
+- Consultar a memória local antes de produzir uma nova solução técnica. A busca exata precede a semântica. A exata permanece sujeita à compatibilidade técnica, escopo, segurança e procedência. A busca semântica não comprova cobertura por similaridade isolada.
+- **FULL** requer compatibilidade integral comprovada. **PARTIAL** apresenta conhecimento útil com cobertura incompleta ou ainda indeterminada. **NONE** preserva o pedido integral quando o conhecimento existente não permite reuso seguro. Requisitos novos, negações, versões, quantidades, formatos e restrições relevantes devem ser conservados.
+- Distinguir explicação conceitual, apresentação de código e alteração de projeto. Não exigir artefatos de código quando o pedido é somente conceitual. Separar restrições operacionais de lacunas de conhecimento. Pedidos conceituais ficam sem ações locais de implementação ou testes.
+- O workspace escolhido pelo HUMAN fornece o contexto. Memórias WORKSPACE são isoladas por chave. Memórias SHARED continuam sujeitas aos filtros de segurança e compatibilidade aplicáveis. Registros legados sem escopo só são acessíveis sem workspace ativo. A visualização administrativa usa o mesmo escopo e exibe pedido, resposta, ID, origem e contexto em modo somente leitura. Não cria consulta, encaminhamento, autorização ou duplicata.
+- Persistir com confirmação quando aplicável, rejeitar segredos, conservar a solicitação original e normalizar localmente para correspondência exata. searchMemory e saveMemory complementam as ferramentas nativas. No ciclo do agente, a solução validada e reutilizável passa por saveMemory antes da resposta final, conforme a autorização do usuário.
+- Indisponibilidade local tem estado explícito. A captura opcional só trata interações originadas da extensão e correlacionadas. Captura, promoção e reuso são operações distintas. Consultas apenas locais não contam como capturas pendentes.
 
-Memory-first significa **consultar a memória antes de produzir uma nova solução
-técnica**. Não significa impedir o Copilot de existir antes da consulta nem substituir a
-investigação do codebase. A memória é contexto complementar; o agente ainda descobre,
-pesquisa, lê e edita os arquivos relevantes.
+## Encaminhamento e ações no projeto
 
-Depois de uma solução validada e reutilizável, o agente deve chamar `saveMemory` antes da
-resposta final, sem exigir uma referência manual da tool pelo usuário. A gravação recebe a
-solicitação original literal do usuário e a solução; a extensão
-produz localmente uma chave normalizada determinística para exact match. A gravação é
-local, pede confirmação e rejeita padrões de
-segredos. Credenciais nunca devem ser persistidas.
+O encaminhamento explícito reutiliza o pedido, restrições, correlação e conhecimento recuperado. Em PARTIAL, pode pedir apenas o complemento se a cobertura e o trabalho residual forem comprováveis. Caso contrário, encaminha o pedido integral. Quando houver composição, a solução final recuperável inclui conhecimento reutilizado e complemento, com procedência mantida.
 
-## Contexto do workspace
+Recuperação FULL e aceite local não autorizam edição ou comandos. A implementação local exige compatibilidade comprovada do piloto Java/Maven/JUnit, prévia completa, identificação do plano, confirmação separada, Workspace Trust, workspace validado e proteção contra sobrescrita. Se o conhecimento não sustenta o plano, o usuário pode pedir ao Copilot o código completo para avaliação posterior. Instruções textuais no prompt não desabilitam tecnicamente ferramentas do Copilot.
 
-O agente não recebe todos os arquivos simultaneamente. Ele usa as ferramentas nativas do
-Copilot para localizar, pesquisar, ler e editar os arquivos relevantes, inclusive quando
-estão fechados no editor. Assim, uma solicitação que envolva um `pom.xml` fechado pode
-localizá-lo no workspace, lê-lo, alterá-lo e validar a mudança com build e testes.
+Pedido explícito exclusivamente de teste pode oferecer execução de mvn test independentemente de FULL, PARTIAL ou NONE, com confirmação separada, Workspace Trust e workspace Java/Maven único. Esse pedido não é encaminhado ao Copilot quando a execução local basta. Sucesso exige saída Maven zero, execução efetiva de teste e evidência JUnit/Surefire.
 
-## Armazenamento local
-
-MongoDB local é o store ativo, por padrão em `mongodb://127.0.0.1:27017`, database
-`ai_dev_assistant`. `memories` armazena conhecimento técnico reutilizável e
-`interactions` armazena histórico de perguntas e respostas capturado pelos hooks.
-Embeddings são produzidos localmente por ONNX. MongoDB Atlas não é obrigatório e o
-servidor MongoDB não é distribuído dentro do VSIX.
-
-`knowledge-v1.json` é suportado exclusivamente como fonte de migração legada; MongoDB é
-o store ativo.
-
-## Limites
-
-O produto não possui seletor de modelo, provider próprio de IA, chamadas diretas para
-OpenAI, Anthropic ou Gemini, nem integrações com Java, Spring, Lucene ou Docker.
-O VSIX requer VS Code compatível e GitHub Copilot disponível para respostas que dependam
-da IA; as consultas de memória local continuam independentes de rede.
+O [contrato da HIA](architecture.md#contrato-da-arquitetura-híbrida--25bt) define elegibilidade, riscos e autoridade decisória. O [roadmap](roadmap.md) mantém separado o que foi homologado, o que está em avaliação e o que depende de autorização.

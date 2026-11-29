@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { normalizeWorkspacePath, resolveWorkspaceOrigin, workspaceKey } from '../src/interactionCapture.js';
-import { isMemoryAccessible } from '../src/localMemoryStore.js';
-import { InteractionPromotionService } from '../src/interactionPromotionService.js';
-import { LocalMemoryService } from '../src/localMemoryService.js';
-import type { LocalKnowledge } from '../src/localMemoryStore.js';
-import { manifestBelongsToWorkspaceOrigin } from '../src/interactionCapture.js';
-import type { ProjectContext, ProjectContextProvider } from '../src/contracts.js';
-import type { InteractionRecord } from '../src/mongoInteractionStore.js';
+import { normalizeWorkspacePath, resolveWorkspaceOrigin, workspaceKey } from '../src/interactions/interactionCapture.js';
+import { isMemoryAccessible } from '../src/infrastructure/file/localMemoryStore.js';
+import { InteractionPromotionService } from '../src/interactions/interactionPromotionService.js';
+import { LocalMemoryService } from '../src/knowledge/localMemoryService.js';
+import type { LocalKnowledge } from '../src/knowledge/memoryRepository.js';
+import { manifestBelongsToWorkspaceOrigin } from '../src/interactions/interactionCapture.js';
+import type { ProjectContext, ProjectContextProvider } from '../src/context/projectContextContracts.js';
+import type { InteractionRecord } from '../src/infrastructure/mongo/mongoInteractionStore.js';
 
 const contextA: ProjectContext = { languages: [{ name: 'JAVA', version: '21' }], frameworks: [{ name: 'SPRING_BOOT', version: '3.5' }], buildTool: 'MAVEN' };
 const contextB: ProjectContext = { languages: [{ name: 'JAVA', version: '21' }], frameworks: [{ name: 'SPRING_BOOT', version: '3.5' }], buildTool: 'MAVEN' };
@@ -212,7 +212,7 @@ test('não entrega memória privada de A se o workspace mudar durante registerRe
   let current = originA;
   let unblock!: () => void;
   const pending = new Promise<void>((resolve) => { unblock = resolve; });
-  const privateA: LocalKnowledge = { id: 'private-a-register', originalRequest: 'prompt', normalizedPrompt: 'prompt', contextKey: 'ctx', response: 'solução privada de A', createdAt: '', lastUsedAt: '', reuseCount: 0, scope: 'WORKSPACE', provenance: 'AUTO_PROMOTED', workspaceKey: originA, embedding: [1, 0] };
+  const privateA: LocalKnowledge = { id: 'private-a-register', originalRequest: 'pergunta privada registerReuse', normalizedPrompt: 'pergunta privada registerReuse', contextKey: 'ctx', response: '```text\nA reutilização da memória privada deve validar o workspace atual antes e depois de registerReuse.\n```', createdAt: '', lastUsedAt: '', reuseCount: 0, scope: 'WORKSPACE', provenance: 'AUTO_PROMOTED', workspaceKey: originA, embedding: [1, 0] };
   const provider = { currentSearchWorkspaceKey: () => current, currentWorkspaceKeys: () => [current], capture: async () => contextA } as ProjectContextProvider & { currentSearchWorkspaceKey: () => string; currentWorkspaceKeys: () => readonly string[] };
   const service = new LocalMemoryService({
     findExact: async () => undefined,

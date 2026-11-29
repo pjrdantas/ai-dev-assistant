@@ -9,54 +9,66 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   const manifest = JSON.parse(await readFile(join(extensionRoot, 'package.json'), 'utf8')) as {
     readonly contributes: {
       readonly chatAgents?: readonly { readonly path: string }[];
+      readonly commands?: readonly { readonly command: string }[];
       readonly languageModelTools?: readonly {
         readonly name: string;
         readonly canBeReferencedInPrompt?: boolean;
         readonly toolReferenceName?: string;
         readonly inputSchema?: { readonly required?: readonly string[] };
       }[];
-      readonly views?: Record<string, readonly { readonly id: string; readonly name: string }[]>;
-      readonly viewsContainers?: { readonly activitybar?: readonly { readonly id: string; readonly title: string; readonly icon: string }[] };
+      readonly views?: Record<string, readonly { readonly id: string; readonly name: string; readonly type?: string; readonly icon?: string }[]>;
+      readonly viewsContainers?: { readonly activitybar?: readonly { readonly id: string; readonly title: string; readonly icon: string }[]; readonly secondarySidebar?: readonly { readonly id: string; readonly title: string; readonly icon: string }[] };
       readonly configuration?: { readonly properties?: Record<string, { readonly default?: string }> };
     };
   };
   const agentPath = manifest.contributes.chatAgents?.[0]?.path;
+  const packageJson = await readFile(join(extensionRoot, 'package.json'), 'utf8');
+  assert.ok(!manifest.contributes.commands?.some((command) => command.command === 'aiDevAssistant.queryLocalMemory'));
+  const packageManifest = JSON.parse(packageJson) as { readonly activationEvents?: readonly string[] };
+  assert.ok(packageManifest.activationEvents?.includes('onView:aiDevAssistant.control'));
+  assert.ok(packageManifest.activationEvents?.includes('onView:aiDevAssistant.view'));
+  assert.ok(packageManifest.activationEvents?.includes('onCommand:aiDevAssistant.mongodbStatus'));
   assert.equal(agentPath, './agents/ai-dev-assistant.agent.md');
   const tools = manifest.contributes.languageModelTools;
   assert.deepEqual(tools?.map((tool) => tool.name), [
-    'ai-dev-assistant_searchMemory', 'ai-dev-assistant_saveMemory',
+    'ai-dev-assistant_searchMemory', 'ai-dev-assistant_saveMemory', 'ai-dev-assistant_evaluateG1',
   ]);
   assert.ok(tools?.every((tool) => /^[\w-]+$/.test(tool.name) && !tool.name.includes('.')));
-  assert.deepEqual(tools?.map((tool) => tool.toolReferenceName), ['searchMemory', 'saveMemory']);
+  assert.deepEqual(tools?.map((tool) => tool.toolReferenceName), ['searchMemory', 'saveMemory', 'evaluateG1']);
   assert.ok(tools?.every((tool) => tool.canBeReferencedInPrompt === true));
   assert.deepEqual(tools?.[1]?.inputSchema?.required, ['originalRequest', 'solution']);
-  assert.deepEqual(manifest.contributes.viewsContainers?.activitybar, [
+  assert.equal(manifest.contributes.viewsContainers?.activitybar, undefined);
+  assert.deepEqual(manifest.contributes.viewsContainers?.secondarySidebar, [
     { id: 'aiDevAssistant', title: 'AI Dev Assistant', icon: './media/assistant.svg' },
   ]);
   assert.deepEqual(manifest.contributes.views?.aiDevAssistant, [
-    { id: 'aiDevAssistant.view', name: 'Controle' },
+    { id: 'aiDevAssistant.view', name: 'Chat', type: 'webview', icon: './media/assistant.svg' },
+    { id: 'aiDevAssistant.control', name: 'Controle', icon: './media/assistant.svg' },
   ]);
   assert.equal(manifest.contributes.configuration?.properties?.['aiDevAssistant.mongodb.uri']?.default, 'mongodb://127.0.0.1:27017');
-  assert.equal(manifest.contributes.configuration?.properties?.['aiDevAssistant.mongodb.database']?.default, 'ai_dev_assistant');
+  assert.equal(manifest.contributes.configuration?.properties?.['aiDevAssistant.mongodb.database']?.default, 'ai_dev_assistant_v2');
 
   const agent = (await readFile(join(extensionRoot, agentPath!), 'utf8')).replace(/\r\n/g, '\n');
   assert.match(agent, /^---[\s\S]*name: AI Dev Assistant/m);
-  assert.doesNotMatch(agent, /^model:/m);
+  assert.match(agent, /^user-invocable: false$/m);
+  assert.match(agent, /^disable-model-invocation: false$/m);
+  assert.doesNotMatch(agent, /^(model|hooks):/m);
   assert.doesNotMatch(agent, /^tools:/m);
-  assert.doesNotMatch(agent, /^hooks:/m);
-  assert.doesNotMatch(agent, /\.copilot[\\/]ai-dev-assistant/);
   assert.doesNotMatch(agent, /decision:\s*block/);
   assert.doesNotMatch(agent, /\.copilot\/hooks/);
   assert.match(agent, /#tool:searchMemory/);
   assert.match(agent, /#tool:saveMemory/);
   assert.doesNotMatch(agent, /#tool:aiDevAssistant\./);
 
-  const memoryTools = await readFile(join(extensionRoot, 'src', 'memoryTools.ts'), 'utf8');
-  const toolReferenceUtils = await readFile(join(extensionRoot, 'src', 'toolReferenceUtils.ts'), 'utf8');
+  const memoryTools = await readFile(join(extensionRoot, 'src', 'copilot', 'memoryTools.ts'), 'utf8');
+  const toolReferenceUtils = await readFile(join(extensionRoot, 'src', 'copilot', 'toolReferenceUtils.ts'), 'utf8');
   assert.match(memoryTools, /SEARCH_MEMORY_TOOL = 'ai-dev-assistant_searchMemory'/);
   assert.match(memoryTools, /SAVE_MEMORY_TOOL = 'ai-dev-assistant_saveMemory'/);
   assert.match(memoryTools, /registerTool\(SEARCH_MEMORY_TOOL,/);
   assert.match(memoryTools, /registerTool\(SAVE_MEMORY_TOOL,/);
+  assert.match(memoryTools, /new vscode\.LanguageModelTextPart\(text\)/);
+  assert.doesNotMatch(memoryTools, /LanguageModelDataPart\.text/);
+  assert.doesNotMatch(memoryTools, /LanguageModelDataPart\.json/);
   assert.match(memoryTools, /from '\.\/toolReferenceUtils\.js'/);
   assert.match(toolReferenceUtils, /export function stripToolReference/);
   assert.doesNotMatch(toolReferenceUtils, /from 'vscode'|import \* as vscode/);
@@ -65,24 +77,38 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   assert.match(saveTool, /options\.input\.originalRequest/);
   assert.doesNotMatch(saveTool, /options\.input\.request/);
 
-  const packageJson = await readFile(join(extensionRoot, 'package.json'), 'utf8');
   assert.doesNotMatch(packageJson, /Groq(?: AI)?/i);
 
-  const embeddingProvider = await readFile(join(extensionRoot, 'src', 'localEmbeddingProvider.ts'), 'utf8');
+  const embeddingProvider = await readFile(join(extensionRoot, 'src', 'infrastructure', 'onnx', 'localEmbeddingProvider.ts'), 'utf8');
   assert.match(embeddingProvider, /import type \* as ort from 'onnxruntime-web'/);
   assert.match(embeddingProvider, /await import\('onnxruntime-web'\)/);
   assert.doesNotMatch(embeddingProvider, /import \* as ort from 'onnxruntime-web'/);
 
   const extension = (await readFile(join(extensionRoot, 'src', 'extension.ts'), 'utf8')).replace(/\r\n/g, '\n');
-  assert.match(extension, /registerTreeDataProvider\('aiDevAssistant\.view'/);
-  const controlCenter = (await readFile(join(extensionRoot, 'src', 'controlCenter.ts'), 'utf8')).replace(/\r\n/g, '\n');
-  assert.match(controlCenter, /workbench\.action\.chat\.open/);
+  const bootstrap = (await readFile(join(extensionRoot, 'src', 'bootstrap', 'extensionBootstrap.ts'), 'utf8')).replace(/\r\n/g, '\n');
+  assert.match(extension, /initializeExtensionBootstrap\(context\)/);
+  assert.match(bootstrap, /registerTreeDataProvider\('aiDevAssistant\.control'/);
+  assert.match(bootstrap, /registerWebviewViewProvider\(\s*'aiDevAssistant\.view'/);
+  assert.match(bootstrap, /context\.subscriptions\.push\([\s\S]*registerWebviewViewProvider/);
+  const chatProvider = (await readFile(join(extensionRoot, 'src', 'presentation', 'aiDevAssistantChat.ts'), 'utf8')).replace(/\r\n/g, '\n');
+  assert.match(chatProvider, /implements vscode\.WebviewViewProvider/);
+  assert.match(chatProvider, /resolveWebviewView\(view: vscode\.WebviewView\)/);
+  assert.match(chatProvider, /view\.webview\.html = chatHtml\(view\.webview\)/);
+  assert.match(chatProvider, /default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-/);
+  assert.match(chatProvider, /acquireVsCodeApi\(\)/);
+  assert.match(chatProvider, /min-height:0/);
+  assert.match(chatProvider, /overflow-y:auto/);
+  assert.match(chatProvider, /id="composer"/);
+  assert.match(chatProvider, /new-messages/);
+  assert.match(chatProvider, /<table>/);
+  const controlCenter = (await readFile(join(extensionRoot, 'src', 'presentation', 'controlCenter.ts'), 'utf8')).replace(/\r\n/g, '\n');
+  assert.doesNotMatch(controlCenter, /workbench\.action\.chat\.open|aiDevAssistant\.queryLocalMemory/);
   assert.doesNotMatch(extension, /\.generate\(/);
   assert.match(extension, /const selectedWorkspaceKey = projectContext\.currentSearchWorkspaceKey\(\)/);
   assert.match(extension, /interactions\.statistics\(selectedWorkspaceKey, projectContext\.currentWorkspaceOrigins\(\)\)/);
   assert.doesNotMatch(extension, /workspaceFolders\?\.\[0\]/);
   assert.match(extension, /installAgentScopedHookRunner/);
-  assert.match(extension, /removeLegacyGlobalInteractionHook/);
+  assert.doesNotMatch(extension.split('/*')[0]!, /removeLegacyGlobalInteractionHook/);
   assert.doesNotMatch(extension, /enableCustomAgentHooksWhenRegistered/);
   assert.doesNotMatch(extension, /chat\.useCustomAgentHooks/);
   assert.match(extension, /uninstallAgentScopedHookRunner/);
@@ -91,11 +117,16 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   assert.doesNotMatch(extension, /configurationCoordinator\.reconcile\(/);
   assert.doesNotMatch(extension, /onDidChangeConfiguration/);
   assert.match(extension, /getConfiguration\('aiDevAssistant\.mongodb'\)/);
-  assert.match(packageJson, /"version": "0\.1\.14"/);
+  assert.match(packageJson, /"version": "0\.1\.15-dev\.1"/);
 
-  const hookRunner = await readFile(join(extensionRoot, 'src', 'interactionHookRunner.ts'), 'utf8');
-  assert.match(hookRunner, /input\.hook_event_name !== 'UserPromptSubmit'/);
+  const hookRunner = await readFile(join(extensionRoot, 'src', 'interactions', 'interactionHookRunner.ts'), 'utf8');
+  assert.match(hookRunner, /normalizeHookInput/);
+  assert.match(hookRunner, /userPromptSubmitted/);
+  assert.match(hookRunner, /agentStop/);
+  assert.match(hookRunner, /UserPromptSubmit/);
+  assert.match(hookRunner, /Stop/);
   assert.match(hookRunner, /interactionFromUserPrompt\(input\)/);
+  assert.doesNotMatch(hookRunner, /continue.*true/);
   assert.doesNotMatch(hookRunner, /localEmbeddingProvider|onnxruntime-web|vscode\.lm/);
 });
 test('instrui o agent loop a consultar e salvar memória automaticamente', async () => {
@@ -103,9 +134,29 @@ test('instrui o agent loop a consultar e salvar memória automaticamente', async
   assert.match(agent, /MUST chamar `searchMemory`[\s\S]*antes de produzir uma nova solução técnica/);
   assert.match(agent, /MUST chamar `saveMemory` antes de[\s\S]*resposta final/);
   assert.match(agent, /copie literalmente a solicitação original real do usuário/);
+  assert.match(agent, /prompt original do\nusuário literalmente/);
+  assert.match(agent, /queryKind: ORIGINAL/);
+  assert.match(agent, /queryKind: SEMANTIC/);
   assert.match(agent, /NEVER exija que o usuário escreva `#saveMemory` manualmente/);
 
   const packageJson = await readFile(join(extensionRoot, 'package.json'), 'utf8');
   assert.match(packageJson, /Use esta tool antes de produzir uma nova solução técnica/);
+  assert.match(packageJson, /request literalmente igual ao prompt original/);
+
+  const bootstrap = (await readFile(join(extensionRoot, 'src', 'bootstrap', 'extensionBootstrap.ts'), 'utf8')).replace(/\r\n/g, '\n');
+  const forwarder = (await readFile(join(extensionRoot, 'src', 'copilot', 'copilotForwarder.ts'), 'utf8')).replace(/\r\n/g, '\n');
+  const mongoConfiguration = (await readFile(join(extensionRoot, 'src', 'infrastructure', 'mongo', 'mongoHookConfiguration.ts'), 'utf8')).replace(/\r\n/g, '\n');
   assert.match(packageJson, /use esta tool antes da resposta final para salvá-la automaticamente/);
+});
+
+test('gera registro de usuário Copilot com eventos oficiais e argumentos separados', async () => {
+  const { installationAt, userHookRegistration } = await import('../src/interactions/interactionHookInstallation.js');
+  const installation = installationAt(process.cwd());
+  const registration = JSON.parse(userHookRegistration(installation, 'win32'));
+  assert.equal(registration.version, 1);
+  assert.deepEqual(Object.keys(registration.hooks), ['userPromptSubmitted', 'agentStop']);
+  for (const entries of Object.values(registration.hooks) as Array<Array<{ exec: string; args: string[] }>>) {
+    assert.equal(entries[0]?.exec, 'powershell.exe');
+    assert.equal(entries[0]?.args.at(-1), installation.powershellLauncher);
+  }
 });

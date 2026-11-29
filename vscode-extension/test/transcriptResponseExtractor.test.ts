@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { PassThrough } from 'node:stream';
-import { InputLimitError, readUtf8WithinLimit } from '../src/boundedInput.js';
-import { MAX_TRANSCRIPT_BYTES, TranscriptResponseExtractor } from '../src/transcriptResponseExtractor.js';
+import { InputLimitError, readUtf8WithinLimit } from '../src/shared/boundedInput.js';
+import { MAX_TRANSCRIPT_BYTES, TranscriptResponseExtractor } from '../src/interactions/transcriptResponseExtractor.js';
 
 test('limita stdin por bytes, preserva UTF-8 multibyte e rejeita o byte acima do limite', async () => {
   const input = new PassThrough();
@@ -20,91 +20,39 @@ test('limita stdin por bytes, preserva UTF-8 multibyte e rejeita o byte acima do
   await assert.rejects(oversizedRead, InputLimitError);
 });
 
-test('extrai a última resposta assistant sem persistir o transcript', async () => {
-  const directory = await mkdtemp(
-    join(tmpdir(), 'ai-dev-assistant-transcript-'),
-  );
+const correlation = { interactionId: 'local-request', workspaceKey: 'workspace-a' };
+const marker = '<!-- AI_DEV_ASSISTANT_CORRELATION v=1 interactionId=local-request workspaceKey=workspace-a traceDecisionId=trace classification=NONE -->';
+const user = { type: 'user.message', data: { content: marker, turnId: 0, interactionId: 'copilot-request' } };
+const final = { type: 'assistant.message', data: {
+  turnId: 0, interactionId: 'copilot-request', messageId: 'answer', phase: 'final_answer', content: 'resposta final',
+} };
+const internal = { type: 'model.message', data: { message: { role: 'assistant', content: '{"scope":"local"}' } } };
+const laterUser = { type: 'user.message', data: { content: 'outro pedido', turnId: 1, interactionId: 'other' } };
+const laterFinal = { ...final, data: { ...final.data, turnId: 1, interactionId: 'other', content: 'outra resposta' } };
+const transcript = (events: unknown[]) => events.map((event) => JSON.stringify(event)).join('\n');
 
-  try {
-    const path = join(directory, 'fixture.jsonl');
+test('seleciona o final correlacionado mesmo com eventos internos e outro turno posterior', () => {
+  assert.deepEqual(new TranscriptResponseExtractor().extractContent(transcript([user, final, internal, laterUser, laterFinal]), correlation), {
+    kind: 'FOUND', response: 'resposta final', provenance: { turnId: '0', interactionId: 'copilot-request', messageId: 'answer' },
+    readStatus: 'OK', structure: 'JSONL',
+  });
+});
 
-    await writeFile(
-      path,
-      '{"role":"user","content":"pergunta"}\n{"role":"assistant","content":"resposta final"}\n',
-      'utf8',
-    );
-
-    assert.deepEqual(
-      await new TranscriptResponseExtractor()
-        .extractFinalAssistantResponse(path),
-      {
-        kind: 'FOUND',
-        response: 'resposta final',
-      },
-    );
-  } finally {
-    await rm(directory, {
-      recursive: true,
-      force: true,
-    });
+test('recusa final ausente, duplicado, de outro turno ou formato legado', () => {
+  const intermediate = { ...final, data: { ...final.data, phase: 'commentary' } };
+  for (const events of [[user, intermediate, internal, laterUser, laterFinal], [user, final, final],
+    [user, laterFinal], [user, final, user], [{ role: 'assistant', content: 'legado' }]]) {
+    const extraction = new TranscriptResponseExtractor().extractContent(transcript(events), correlation);
+    assert.equal(extraction.kind, 'UNAVAILABLE');
+    assert.equal(extraction.kind === 'UNAVAILABLE' && extraction.reason, 'FINAL_RESPONSE_NOT_FOUND');
   }
 });
 
-test('extrai resposta do formato assistant.message do transcript do VS Code', async () => {
-  const directory = await mkdtemp(
-    join(tmpdir(), 'ai-dev-assistant-transcript-'),
-  );
-
-  try {
-    const path = join(directory, 'fixture-vscode.jsonl');
-
-    await writeFile(
-      path,
-      [
-        JSON.stringify({
-          type: 'user.message',
-          data: {
-            content: 'Responda apenas OK.',
-          },
-        }),
-        JSON.stringify({
-          type: 'assistant.message',
-          data: {
-            content: 'OK',
-            parentToolCallId: null,
-          },
-        }),
-      ].join('\n') + '\n',
-      'utf8',
-    );
-
-    assert.deepEqual(
-      await new TranscriptResponseExtractor()
-        .extractFinalAssistantResponse(path),
-      {
-        kind: 'FOUND',
-        response: 'OK',
-      },
-    );
-  } finally {
-    await rm(directory, {
-      recursive: true,
-      force: true,
-    });
-  }
-});
-
-test('não retorna resposta assistant que contenha credencial sintética', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-transcript-'));
-  try {
-    const path = join(directory, 'sensitive.jsonl');
-    await writeFile(path, JSON.stringify({ role: 'assistant', content: `Authorization: Bearer ${'z'.repeat(24)}` }), 'utf8');
-    assert.deepEqual(await new TranscriptResponseExtractor().extractFinalAssistantResponse(path), {
-      kind: 'UNAVAILABLE', reason: 'SENSITIVE_RESPONSE',
-    });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+test('recusa resposta final com credencial sintética', () => {
+  const response = { ...final, data: { ...final.data, content: 'Authorization: Bearer ' + 'z'.repeat(24) } };
+  assert.deepEqual(new TranscriptResponseExtractor().extractContent(JSON.stringify([user, response]), correlation), {
+    kind: 'UNAVAILABLE', reason: 'SENSITIVE_RESPONSE', readStatus: 'OK', structure: 'JSON',
+  });
 });
 
 test('falha de transcript não fabrica resposta', async () => {
@@ -115,6 +63,8 @@ test('falha de transcript não fabrica resposta', async () => {
     {
       kind: 'UNAVAILABLE',
       reason: 'TRANSCRIPT_PATH_MISSING',
+      readStatus: 'NOT_ATTEMPTED',
+      structure: 'UNKNOWN',
     },
   );
 
@@ -125,6 +75,8 @@ test('falha de transcript não fabrica resposta', async () => {
     {
       kind: 'UNAVAILABLE',
       reason: 'TRANSCRIPT_NOT_FOUND',
+      readStatus: 'FAILED',
+      structure: 'UNKNOWN',
     },
   );
 });
@@ -137,7 +89,7 @@ test('rejeita transcript acima do limite de bytes sem extrair resposta parcial',
 
     assert.deepEqual(
       await new TranscriptResponseExtractor().extractFinalAssistantResponse(path),
-      { kind: 'UNAVAILABLE', reason: 'TRANSCRIPT_TOO_LARGE' },
+      { kind: 'UNAVAILABLE', reason: 'TRANSCRIPT_TOO_LARGE', readStatus: 'FAILED', structure: 'UNKNOWN' },
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -148,16 +100,16 @@ test('aceita transcript exatamente no limite de bytes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-transcript-'));
   try {
     const path = join(directory, 'limit.json');
-    const prefix = '{"role":"assistant","content":"ok","filler":"';
-    const suffix = '"}';
+    const prefix = JSON.stringify([user, { ...final, filler: '' }]).slice(0, -3);
+    const suffix = '"}]';
     const content = 'x'.repeat(MAX_TRANSCRIPT_BYTES - Buffer.byteLength(prefix + suffix));
     const transcript = prefix + content + suffix;
     assert.equal(Buffer.byteLength(transcript), MAX_TRANSCRIPT_BYTES);
     await writeFile(path, transcript, 'utf8');
 
-    const result = await new TranscriptResponseExtractor().extractFinalAssistantResponse(path);
+    const result = await new TranscriptResponseExtractor().extractFinalAssistantResponse(path, correlation);
     assert.equal(result.kind, 'FOUND');
-    assert.equal(result.response, 'ok');
+    assert.equal(result.response, 'resposta final');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -174,10 +126,9 @@ test('trata JSON inválido, JSONL inválido e arquivo vazio como indisponíveis'
     ] as const) {
       const path = join(directory, name);
       await writeFile(path, content, 'utf8');
-      assert.deepEqual(await extractor.extractFinalAssistantResponse(path), {
-        kind: 'UNAVAILABLE',
-        reason: name === 'empty.jsonl' ? 'TRANSCRIPT_EMPTY' : 'TRANSCRIPT_UNRECOGNIZED',
-      });
+      assert.deepEqual(await extractor.extractFinalAssistantResponse(path), name === 'empty.jsonl'
+        ? { kind: 'UNAVAILABLE', reason: 'TRANSCRIPT_EMPTY', readStatus: 'OK', structure: 'EMPTY' }
+        : { kind: 'UNAVAILABLE', reason: 'TRANSCRIPT_UNRECOGNIZED', readStatus: 'OK', structure: 'UNKNOWN' });
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -193,6 +144,8 @@ test('rejeita profundidade e quantidade excessivas de linhas JSONL', async () =>
     assert.deepEqual(await extractor.extractFinalAssistantResponse(deepPath), {
       kind: 'UNAVAILABLE',
       reason: 'TRANSCRIPT_TOO_DEEP',
+      readStatus: 'OK',
+      structure: 'UNKNOWN',
     });
 
     const linesPath = join(directory, 'lines.jsonl');
@@ -200,6 +153,8 @@ test('rejeita profundidade e quantidade excessivas de linhas JSONL', async () =>
     assert.deepEqual(await extractor.extractFinalAssistantResponse(linesPath), {
       kind: 'UNAVAILABLE',
       reason: 'TRANSCRIPT_TOO_MANY_LINES',
+      readStatus: 'OK',
+      structure: 'JSONL',
     });
 
     const objectsPath = join(directory, 'objects.json');
@@ -207,6 +162,8 @@ test('rejeita profundidade e quantidade excessivas de linhas JSONL', async () =>
     assert.deepEqual(await extractor.extractFinalAssistantResponse(objectsPath), {
       kind: 'UNAVAILABLE',
       reason: 'TRANSCRIPT_TOO_MANY_OBJECTS',
+      readStatus: 'OK',
+      structure: 'UNKNOWN',
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -217,10 +174,12 @@ test('não persiste resposta final acima do limite de texto', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-transcript-'));
   try {
     const path = join(directory, 'response-too-large.json');
-    await writeFile(path, JSON.stringify({ role: 'assistant', content: 'x'.repeat(2 * 1024 * 1024 + 1) }), 'utf8');
-    assert.deepEqual(await new TranscriptResponseExtractor().extractFinalAssistantResponse(path), {
+    await writeFile(path, JSON.stringify([user, { ...final, data: { ...final.data, content: 'x'.repeat(2 * 1024 * 1024 + 1) } }]), 'utf8');
+    assert.deepEqual(await new TranscriptResponseExtractor().extractFinalAssistantResponse(path, correlation), {
       kind: 'UNAVAILABLE',
       reason: 'FINAL_RESPONSE_TOO_LARGE',
+      readStatus: 'OK',
+      structure: 'JSON',
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -234,8 +193,37 @@ test('classifica leitura interrompida ou com erro sem expor conteúdo', async ()
     assert.deepEqual(await extractor.extractFinalAssistantResponse(directory), {
       kind: 'UNAVAILABLE',
       reason: 'TRANSCRIPT_READ_FAILED',
+      readStatus: 'FAILED',
+      structure: 'UNKNOWN',
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('bloqueia recuperação de captura histórica sem procedência verificável', async () => {
+  const { isReusableCapturedInteraction } = await import('../src/infrastructure/mongo/mongoInteractionStore.js');
+  const record = {
+    originalRequest: 'Implemente a alteração no workspace',
+    response: 'Resposta técnica final suficientemente longa.',
+    workspaceKey: 'workspace-a',
+    metadata: { captureSource: 'STOP_TRANSCRIPT', correlationVersion: '1', traceDecisionId: 'trace', correlationWorkspaceKey: 'workspace-a' },
+  };
+  assert.equal(isReusableCapturedInteraction(record), false);
+  assert.equal(isReusableCapturedInteraction({ ...record, metadata: {
+    ...record.metadata, responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0',
+    responseInteractionId: 'copilot-request', responseMessageId: 'answer',
+  } }), true);
+});
+
+test('captura reduzida exige a base recuperada e complemento na resposta final', () => {
+  const base = 'A interface descreve um contrato.';
+  const prompt = marker + '\n\n<!-- AI_DEV_ASSISTANT_REUSE_V1 length=' + base.length + ' -->\n' + base;
+  const extract = (content: string) => new TranscriptResponseExtractor().extractContent(transcript([
+    { ...user, data: { ...user.data, content: prompt } },
+    { ...final, data: { ...final.data, content } },
+  ]), correlation);
+  assert.equal(extract('Somente um exemplo Java.').kind, 'UNAVAILABLE');
+  assert.equal(extract(base).kind, 'UNAVAILABLE');
+  assert.equal(extract(base + '\n\nExemplo Java.').kind, 'FOUND');
 });

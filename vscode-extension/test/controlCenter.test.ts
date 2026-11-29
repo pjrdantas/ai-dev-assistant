@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { CONTROL_CENTER_ACTIONS, ControlCenterTreeModel } from '../src/controlCenter.js';
+import { CONTROL_CENTER_ACTIONS, ControlCenterTreeModel } from '../src/presentation/controlCenter.js';
 
-test('expõe ações nativas do Copilot, memória, MongoDB e captura', () => {
+test('expõe ações administrativas de memória, MongoDB e captura sem entradas paralelas de chat', () => {
   const actions = new ControlCenterTreeModel().getChildren();
   assert.equal(actions, CONTROL_CENTER_ACTIONS);
-  assert.equal(actions[0]?.command, 'workbench.action.chat.open');
+  assert.ok(actions.every((action) => action.command !== 'workbench.action.chat.open'));
+  assert.ok(actions.every((action) => action.command !== 'aiDevAssistant.queryLocalMemory'));
   assert.ok(actions.some((action) => action.command === 'aiDevAssistant.mongodbStatus'));
+  assert.ok(actions.some((action) => action.command === 'aiDevAssistant.migrateLegacyMongoIndexes'));
   assert.ok(actions.some((action) => action.command === 'aiDevAssistant.showStoredMemories'));
   assert.ok(actions.some((action) => action.command === 'aiDevAssistant.enableAutomaticInteractionCapture'));
   assert.ok(actions.some((action) => action.command === 'aiDevAssistant.disableAutomaticInteractionCapture'));

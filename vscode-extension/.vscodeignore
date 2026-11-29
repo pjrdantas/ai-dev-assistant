@@ -2,11 +2,16 @@
 .vscode/**
 .github/**
 .tsupgrader/**
+**/.codex/**
+**/.codex-etapa*/**
+**/.tmp/**
+**/.ai-dev-assistant/**
 src/**
 test/**
 tsconfig.json
 out/test/**
 out/**/*.map
+out-new2/**
 package-lock.json
 *.vsix
 media/Sem título.png
@@ -43,3 +48,4 @@ node_modules/onnxruntime-web/dist/*
 node_modules/onnxruntime-web/lib/**
 node_modules/@types/**
 node_modules/undici-types/**
+media/ai-dev-assistant-icon-oficial.png

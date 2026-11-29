@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { memoryDisplayTitle } from '../src/memoryDisplay.js';
+import { memoryDisplayTitle } from '../src/presentation/memoryDisplay.js';
 
 test('preserva títulos normais e normaliza espaços', () => {
   assert.equal(

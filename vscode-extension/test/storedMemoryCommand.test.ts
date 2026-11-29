@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { estimateStoredMemoryTokens, estimateTokenCount } from '../src/tokenEstimation.js';
+import { estimateStoredMemoryTokens, estimateTokenCount } from '../src/presentation/tokenEstimation.js';
 
 const extensionRoot = process.cwd();
 

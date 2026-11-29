@@ -5,7 +5,7 @@ import test from 'node:test';
 import {
   LoadedLocalEmbeddingModel,
   OnnxLocalEmbeddingProvider,
-} from '../src/localEmbeddingProvider.js';
+} from '../src/infrastructure/onnx/localEmbeddingProvider.js';
 
 test('não inicializa ONNX ao construir a dependência usada na ativação', () => {
   let initializations = 0;

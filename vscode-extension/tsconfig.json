@@ -19,5 +19,8 @@
   "include": [
     "src/**/*.ts",
     "test/**/*.ts"
+  ],
+  "exclude": [
+    "src/experimental/g1/vscode-extension/**"
   ]
 }

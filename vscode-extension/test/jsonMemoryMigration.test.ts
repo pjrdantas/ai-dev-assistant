@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { migrateJsonMemory } from '../src/jsonMemoryMigration.js';
-import { LocalKnowledge } from '../src/localMemoryStore.js';
+import { migrateJsonMemory } from '../src/infrastructure/file/jsonMemoryMigration.js';
+import { LocalKnowledge } from '../src/knowledge/memoryRepository.js';
 
 test('migra JSON para destino idempotente e preserva o arquivo histórico', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-migration-'));

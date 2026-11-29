@@ -8,8 +8,10 @@ Mongoose ou serviço de IA adicional.
 
 ## Consequências
 
-O padrão é `mongodb://127.0.0.1:27017`, database `ai_dev_assistant`, configuráveis por
-Settings do VS Code. Um único `MongoClient` lazy é reutilizado pelo Extension Host. A
+O padrão histórico desta ADR era `ai_dev_assistant`. A configuração vigente da extensão
+é `mongodb://127.0.0.1:27017`, database `ai_dev_assistant_v2`, configurável por Settings
+do VS Code; o nome legado é normalizado para o banco vigente sem migrar dados antigos.
+Um único `MongoClient` lazy é reutilizado pelo Extension Host. A
 indisponibilidade do Mongo retorna estado explícito de memória indisponível e não usa JSON
 como fallback; o Agent e suas tools nativas continuam disponíveis.
 

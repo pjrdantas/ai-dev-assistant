@@ -2,7 +2,7 @@
   "name": "ai-dev-assistant",
   "displayName": "AI Dev Assistant",
   "description": "Custom Agent para GitHub Copilot com memória técnica local, busca semântica e reutilização de soluções.",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "publisher": "ai-dev-assistant-local",
   "author": {
     "name": "Paulo Dantas"
@@ -26,8 +26,11 @@
   "main": "./out/src/extension.js",
   "activationEvents": [
     "onView:aiDevAssistant.view",
+    "onView:aiDevAssistant.control",
+    "onCommand:aiDevAssistant.mongodbStatus",
     "onLanguageModelTool:ai-dev-assistant_searchMemory",
     "onLanguageModelTool:ai-dev-assistant_saveMemory"
+      ,"onLanguageModelTool:ai-dev-assistant_evaluateG1"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -66,6 +69,10 @@
         "title": "AI Dev Assistant: MongoDB Status"
       },
       {
+        "command": "aiDevAssistant.migrateLegacyMongoIndexes",
+        "title": "AI Dev Assistant: Migrate Legacy MongoDB Indexes"
+      },
+      {
         "command": "aiDevAssistant.migrateLocalMemoryToMongoDB",
         "title": "AI Dev Assistant: Migrate Local Memory to MongoDB"
       },
@@ -92,7 +99,7 @@
       }
     ],
     "viewsContainers": {
-      "activitybar": [
+      "secondarySidebar": [
         {
           "id": "aiDevAssistant",
           "title": "AI Dev Assistant",
@@ -104,7 +111,14 @@
       "aiDevAssistant": [
         {
           "id": "aiDevAssistant.view",
-          "name": "Controle"
+          "name": "Chat",
+          "type": "webview",
+          "icon": "./media/assistant.svg"
+        },
+        {
+          "id": "aiDevAssistant.control",
+          "name": "Controle",
+          "icon": "./media/assistant.svg"
         }
       ]
     },
@@ -112,7 +126,7 @@
       {
         "name": "ai-dev-assistant_searchMemory",
         "displayName": "Consultar memória local",
-        "modelDescription": "Use esta tool antes de produzir uma nova solução técnica. Consulta exclusivamente a memória local do AI Dev Assistant e retorna FULL, PARTIAL ou NONE, similaridade, compatibilidade de contexto e, quando existir, uma solução reutilizável. Não chama IA nem internet.",
+        "modelDescription": "Use esta tool antes de produzir uma nova solução técnica. Na primeira chamada, envie request literalmente igual ao prompt original do usuário e queryKind ORIGINAL: não resuma, traduza nem remova instruções. Só use queryKind SEMANTIC em uma consulta adicional explicitamente necessária. Consulta exclusivamente a memória local e retorna matchType FULL, PARTIAL ou NONE, similaridade, compatibilidade de contexto e solução reutilizável. Em FULL, reutilize a solução sem repetir busca, releitura ou gravação, salvo verificação justificada. Não chama IA nem internet.",
         "userDescription": "Consulta conhecimento técnico local reutilizável.",
         "canBeReferencedInPrompt": true,
         "toolReferenceName": "searchMemory",
@@ -122,7 +136,13 @@
           "properties": {
             "request": {
               "type": "string",
-              "description": "Solicitação técnica do usuário a ser procurada na memória local."
+              "description": "Solicitação técnica do usuário a ser procurada na memória local. Na consulta inicial, copie literalmente o prompt original, incluindo instruções e contexto fornecidos pelo usuário."
+            },
+            "queryKind": {
+              "type": "string",
+              "enum": ["ORIGINAL", "SEMANTIC"],
+              "default": "ORIGINAL",
+              "description": "ORIGINAL para a solicitação literal inicial; SEMANTIC somente para uma consulta semântica adicional justificada."
             }
           },
           "required": [
@@ -152,8 +172,26 @@
           },
           "required": [
             "originalRequest",
-            "solution"
+          "solution"
           ]
+        }
+      },
+      {
+        "name": "ai-dev-assistant_evaluateG1",
+        "displayName": "Avaliar requisitos G1",
+        "modelDescription": "Avalia intake estruturado usando especialistas G1 determinísticos, evidências locais e o motor híbrido. Não executa ações, não escreve no workspace e não usa NLI para classificar domínio.",
+        "userDescription": "Avalia requisitos G1 explicitamente estruturados.",
+        "canBeReferencedInPrompt": true,
+        "toolReferenceName": "evaluateG1",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "context": { "type": "object" },
+            "requirements": { "type": "array" },
+            "intake": { "type": "array", "description": "Opcional quando os requisitos usam anotações explícitas [g1.capability:domínio.capacidade]." },
+            "registryRecords": { "type": "array" }
+          },
+          "required": ["context", "requirements"]
         }
       }
     ],
@@ -167,8 +205,13 @@
         },
         "aiDevAssistant.mongodb.database": {
           "type": "string",
-          "default": "ai_dev_assistant",
-          "description": "Nome do database local do AI Dev Assistant."
+          "default": "ai_dev_assistant_v2",
+          "description": "Banco de memória ativo: ai_dev_assistant_v2. O nome legado ai_dev_assistant é redirecionado automaticamente, sem ler ou migrar dados antigos."
+        },
+        "aiDevAssistant.diagnostics.recovery": {
+          "type": "boolean",
+          "default": false,
+          "description": "Ativa diagnóstico limitado e sem conteúdo da rastreabilidade de recuperação da memória local. Desativado por padrão; use apenas para homologação."
         }
       }
     }
@@ -199,5 +242,5 @@
     "mongodb": "6.21.0",
     "onnxruntime-web": "1.29.0"
   },
-  "icon": "media/ai-dev-assistant-icon.png"
+  "icon": "media/ai-dev-assistant-icon-symbol.png"
 }

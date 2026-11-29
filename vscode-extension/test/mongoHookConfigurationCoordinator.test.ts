@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 
-import { MongoHookConfigurationCoordinator } from '../src/mongoHookConfigurationCoordinator.js';
-import { MongoHookConfigurationError } from '../src/mongoHookConfiguration.js';
-import { installAgentScopedHookRunner, isAgentScopedHookRunnerInstalled, installationAt } from '../src/interactionHookInstallation.js';
+import { MongoHookConfigurationCoordinator } from '../src/infrastructure/mongo/mongoHookConfigurationCoordinator.js';
+import { MongoHookConfigurationError } from '../src/infrastructure/mongo/mongoHookConfiguration.js';
+import { installAgentScopedHookRunner, isAgentScopedHookRunnerInstalled, installationAt } from '../src/interactions/interactionHookInstallation.js';
 
 const configuration = (database: string) => ({ uri: 'mongodb://127.0.0.1:27017', database });
 
@@ -49,11 +49,13 @@ test('5B.5: configuração igual não reescreve launchers durante reconciliaçã
   assert.equal(calls.disable, 0);
 });
 
-test('AUD-11: reconcilia launcher obsoleto somente quando a instalação é reconhecida como gerenciada', async () => {
+test('AUD-11: detecta launcher obsoleto e só atualiza mediante habilitação explícita', async () => {
   const { coordinator, calls } = createCoordinator({
     installedHookState: async () => 'stale',
   });
   await coordinator.reconcile();
+  assert.equal(calls.sync, 0);
+  await coordinator.enable();
   assert.equal(calls.sync, 1);
 });
 

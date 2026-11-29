@@ -1,0 +1,32 @@
+import type { EvaluationCase, HybridClassification, NliLabel } from '../../../src/experimental/nli/contracts.js';
+import { r8_02_b_corpus } from '../r8-02-b-generalization-corpus.js';
+
+type Seed = { readonly domain: string; readonly pt: [string, string]; readonly en: [string, string]; readonly label: Exclude<NliLabel, 'UNAVAILABLE'>; readonly classification: HybridClassification; readonly adversarial: boolean };
+const seeds: readonly Seed[] = [
+  { domain: 'http', pt: ['O endpoint deve exigir Bearer token e retornar 401 sem token.', 'O endpoint exige Bearer token e retorna 401 quando o token falta.'], en: ['The endpoint must require a Bearer token and return 401 without one.', 'The endpoint requires a Bearer token and returns 401 when it is missing.'], label: 'ENTAILMENT', classification: 'FULL', adversarial: false },
+  { domain: 'http', pt: ['O endpoint deve retornar 400 para email inválido.', 'O endpoint retorna 201 para qualquer email.'], en: ['The endpoint must return 400 for an invalid email.', 'The endpoint returns 201 for every email.'], label: 'CONTRADICTION', classification: 'PARTIAL', adversarial: true },
+  { domain: 'sql', pt: ['A consulta deve preservar clientes sem pedidos.', 'A consulta usa INNER JOIN e remove clientes sem pedidos.'], en: ['The query must preserve customers without orders.', 'The query uses INNER JOIN and removes customers without orders.'], label: 'CONTRADICTION', classification: 'PARTIAL', adversarial: true },
+  { domain: 'kafka', pt: ['A publicação deve aguardar confirmação de todas as réplicas.', 'A publicação usa acks=1.'], en: ['Publishing must wait for all replica acknowledgements.', 'Publishing uses acks=1.'], label: 'NEUTRAL', classification: 'PARTIAL', adversarial: true },
+  { domain: 'python', pt: ['A função deve ser pura e sem dependências externas.', 'A função importa requests e consulta um serviço externo.'], en: ['The function must be pure and have no external dependencies.', 'The function imports requests and calls an external service.'], label: 'CONTRADICTION', classification: 'PARTIAL', adversarial: false },
+  { domain: 'typescript', pt: ['O campo deve ser opcional e aceitar undefined.', 'A interface declara o campo como opcional e aceita undefined.'], en: ['The field must be optional and accept undefined.', 'The interface declares the field optional and accepts undefined.'], label: 'ENTAILMENT', classification: 'FULL', adversarial: false },
+  { domain: 'java', pt: ['UUID inválido deve produzir IllegalArgumentException.', 'UUID.fromString lança IllegalArgumentException para UUID inválido.'], en: ['An invalid UUID must produce IllegalArgumentException.', 'UUID.fromString throws IllegalArgumentException for an invalid UUID.'], label: 'ENTAILMENT', classification: 'FULL', adversarial: false },
+  { domain: 'scope', pt: ['Somente GET pode usar cache.', 'O cache é aplicado a GET e POST.'], en: ['Only GET may use the cache.', 'The cache is applied to GET and POST.'], label: 'CONTRADICTION', classification: 'PARTIAL', adversarial: true },
+  { domain: 'security', pt: ['Nunca grave tokens em logs.', 'Os logs omitem tokens e credenciais.'], en: ['Never write tokens to logs.', 'The logs omit tokens and credentials.'], label: 'ENTAILMENT', classification: 'FULL', adversarial: false },
+  { domain: 'versioning', pt: ['A implementação deve ser compatível com Python 3.11.', 'A versão de Python não foi indicada.'], en: ['The implementation must be compatible with Python 3.11.', 'The Python version was not specified.'], label: 'NEUTRAL', classification: 'NONE', adversarial: true },
+  { domain: 'filesystem', pt: ['Não modifique arquivos existentes.', 'Arquivos existentes foram modificados durante a aplicação.'], en: ['Do not modify existing files.', 'Existing files were modified during application.'], label: 'CONTRADICTION', classification: 'PARTIAL', adversarial: false },
+  { domain: 'testing', pt: ['A solução deve incluir testes pytest.', 'A solução implementa a função, mas não informa testes.'], en: ['The solution must include pytest tests.', 'The solution implements the function but does not report tests.'], label: 'NEUTRAL', classification: 'PARTIAL', adversarial: false },
+];
+
+function makeCase(dataset: 'calibration' | 'holdout', index: number, seed: Seed, language: 'pt' | 'en'): EvaluationCase {
+  const pair = seed[language];
+  return { requirementId: `${dataset}-${language}-${String(index).padStart(3, '0')}-requirement`, scenarioId: `seed-${seed.domain}`, requirement: pair[0], evidence: pair[1], context: `R8-04 ${seed.domain} ${language}`, provenance: { caseId: `${dataset}-${language}-${String(index).padStart(3, '0')}`, dataset, language, domain: seed.domain, evidenceSource: 'frozen-fixture' }, deterministicContracts: [], expectedLabel: seed.label, expectedClassification: seed.classification, expectedAssessment: seed.label === 'ENTAILMENT' ? 'SATISFIED' : seed.label === 'CONTRADICTION' ? 'CONTRADICTED' : 'UNKNOWN', adversarial: seed.adversarial };
+}
+
+// Labels are authored in this file before any adapter is executed.
+export const calibrationCases: readonly EvaluationCase[] = seeds.map((seed, index) => makeCase('calibration', index, seed, index % 2 === 0 ? 'pt' : 'en'));
+export const holdoutCases: readonly EvaluationCase[] = Array.from({ length: 5 }, (_, round) => seeds.flatMap((seed, index) => [makeCase('holdout', round * seeds.length * 2 + index * 2, seed, 'pt'), makeCase('holdout', round * seeds.length * 2 + index * 2 + 1, seed, 'en')])).flat();
+
+export const r8_02_b_cases: readonly EvaluationCase[] = r8_02_b_corpus.flatMap((item) => item.requirements.map((requirement) => {
+  const label: Exclude<NliLabel, 'UNAVAILABLE'> = requirement.expectedStatus === 'SATISFIED' ? 'ENTAILMENT' : requirement.expectedStatus === 'CONTRADICTED' ? 'CONTRADICTION' : 'NEUTRAL';
+  return { requirementId: `r8-02-b-${item.id}-${requirement.id}`, scenarioId: `r8-02-b-${item.id}`, requirement: requirement.text, evidence: item.solution, context: item.domain, provenance: { caseId: `r8-02-b-${item.id}-${requirement.id}`, dataset: 'r8-02-b', language: item.language, domain: item.domain, evidenceSource: 'frozen-fixture' }, deterministicContracts: [], expectedLabel: label, expectedClassification: item.expected, expectedAssessment: requirement.expectedStatus === 'SATISFIED' ? 'SATISFIED' : requirement.expectedStatus === 'CONTRADICTED' ? 'CONTRADICTED' : 'UNKNOWN', adversarial: item.domain === 'scope' || item.domain === 'long-tail' };
+}));

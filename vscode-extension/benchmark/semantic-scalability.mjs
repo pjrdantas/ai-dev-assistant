@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { BSON } from 'mongodb';
 
 const OUT = process.env.BENCHMARK_OUTPUT ?? 'AUD_10_SEMANTIC_SCALABILITY_RESULTS.json';
-const { createBenchmarkMongoClient, validateBenchmarkMongoUri } = await import(new URL('../out/src/benchmarkMongoConfiguration.js', import.meta.url));
+const { createBenchmarkMongoClient, validateBenchmarkMongoUri } = await import(new URL('../out/src/infrastructure/mongo/benchmarkMongoConfiguration.js', import.meta.url));
 const URI = validateBenchmarkMongoUri(process.env.MONGODB_URI);
 const DIMENSION = 384;
 const WORKSPACE_A = 'workspace-a';
@@ -12,10 +12,10 @@ const WORKSPACE_B = 'workspace-b';
 const SIZES = [100, 1000, 10000];
 const SAMPLES = 11;
 
-const { MongoConnectionManager } = await import(new URL('../out/src/mongoConnectionManager.js', import.meta.url));
-const { MongoMemoryStore } = await import(new URL('../out/src/mongoMemoryStore.js', import.meta.url));
-const { OnnxLocalEmbeddingProvider } = await import(new URL('../out/src/localEmbeddingProvider.js', import.meta.url));
-const { isDeduplicationMatch, memoryScope, projectContextKey } = await import(new URL('../out/src/localMemoryStore.js', import.meta.url));
+const { MongoConnectionManager } = await import(new URL('../out/src/infrastructure/mongo/mongoConnectionManager.js', import.meta.url));
+const { MongoMemoryStore } = await import(new URL('../out/src/infrastructure/mongo/mongoMemoryStore.js', import.meta.url));
+const { OnnxLocalEmbeddingProvider } = await import(new URL('../out/src/infrastructure/onnx/localEmbeddingProvider.js', import.meta.url));
+const { isDeduplicationMatch, memoryScope, projectContextKey } = await import(new URL('../out/src/infrastructure/file/localMemoryStore.js', import.meta.url));
 
 function vectorFor(seed, offset = 0) {
   const hash = createHash('sha256').update(`${seed}:${offset}`).digest();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { detectProjectContext } from '../src/projectContextDetection.js';
+import { detectProjectContext } from '../src/context/projectContextDetection.js';
 
 test('extracts only structured Java and Spring metadata from a pom', () => {
   const context = detectProjectContext([{

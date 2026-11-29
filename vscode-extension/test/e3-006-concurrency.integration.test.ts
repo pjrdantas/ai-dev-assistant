@@ -4,10 +4,10 @@ import test from 'node:test';
 import { MongoClient } from 'mongodb';
 import type { Document } from 'mongodb';
 
-import { ProjectContext } from '../src/contracts.js';
-import { MongoConnectionManager } from '../src/mongoConnectionManager.js';
-import { MongoMemoryStore } from '../src/mongoMemoryStore.js';
-import { LocalMemoryService } from '../src/localMemoryService.js';
+import { ProjectContext } from '../src/context/projectContextContracts.js';
+import { MongoConnectionManager } from '../src/infrastructure/mongo/mongoConnectionManager.js';
+import { MongoMemoryStore } from '../src/infrastructure/mongo/mongoMemoryStore.js';
+import { LocalMemoryService } from '../src/knowledge/localMemoryService.js';
 
 const context: ProjectContext = { buildTool: 'MAVEN', frameworks: [], languages: [{ name: 'JAVA', version: '21' }] };
 const testMongoUri = requiredEphemeralMongoUri();
@@ -187,7 +187,7 @@ function serviceFor(store: MongoMemoryStore, currentWorkspaceKey?: string): Loca
   return new LocalMemoryService(store, { async generate() { return [1, 0]; } }, {
     async capture() { return context; },
     currentWorkspaceKeys() { return currentWorkspaceKey === undefined ? [] : [currentWorkspaceKey]; },
-  } as import('../src/contracts.js').ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[] });
+  } as import('../src/context/projectContextContracts.js').ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[] });
 }
 
 async function withStore(

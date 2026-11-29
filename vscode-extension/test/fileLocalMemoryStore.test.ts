@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { FileLocalMemoryStore, MAX_CORRUPTION_BACKUPS, normalizePrompt } from '../src/localMemoryStore.js';
-import { LocalMemoryService } from '../src/localMemoryService.js';
+import { FileLocalMemoryStore, MAX_CORRUPTION_BACKUPS, normalizePrompt } from '../src/infrastructure/file/localMemoryStore.js';
+import { LocalMemoryService } from '../src/knowledge/localMemoryService.js';
 
 const context = { languages: [{ name: 'NODE', version: '22' }], frameworks: [], buildTool: 'NPM' };
 

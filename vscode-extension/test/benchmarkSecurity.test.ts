@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createBenchmarkMongoClient, validateBenchmarkMongoUri } from '../src/benchmarkMongoConfiguration.js';
+import { createBenchmarkMongoClient, validateBenchmarkMongoUri } from '../src/infrastructure/mongo/benchmarkMongoConfiguration.js';
 
 test('AUD-10: rejeita 27017 antes de construir um MongoClient', () => {
   let factoryCalls = 0;

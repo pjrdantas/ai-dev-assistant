@@ -1,40 +1,17 @@
-# Regras do projeto para o Codex
+# Regras de desenvolvimento
 
-Antes de qualquer atividade, descreva objetivamente o que será analisado ou alterado.
-Antes de planejar ou mudar o projeto, consulte `docs/product-specification.md`,
-`docs/architecture.md`, `docs/roadmap.md` e os ADRs aplicáveis. Trabalhe de forma
-incremental, sem código desnecessário, e analise o impacto antes de mudanças grandes.
-Nunca coloque API keys, tokens, senhas ou segredos no código, documentação ou memória.
-Crie ou atualize testes ao implementar ou alterar regra de negócio.
+- Antes de agir, descreva o escopo. Consulte a [especificação](docs/product-specification.md), a [arquitetura](docs/architecture.md), o [roadmap](docs/roadmap.md), os [ADRs aplicáveis](docs/decisions/) e o [checkpoint](docs/chat-continuity.md).
+- Inspecione o código, os testes e as integrações existentes antes de propor mudanças. Reutilize o que já funciona. Priorize código funcional e a menor mudança que cumpra a autorização.
+- HUMAN decide e autoriza uma etapa por vez. ChatGPT planeja, analisa e revisa. Codex executa o que foi autorizado. Recomendações e resultados de testes não autorizam avanço automático.
+- Após implementar, compile e encaminhe imediatamente para validação operacional real pelo HUMAN conforme o cenário em [Operação](docs/operations.md). Testes automatizados, quando autorizados e aplicáveis, não substituem o aceite funcional. Registre evidência, escopo e lacunas.
+- Atualize documentos existentes quando requisitos, decisões, evidências necessárias ou instruções mudarem. Atualize o checkpoint após etapa homologada ou decisão HUMAN relevante. Vincule a fonte canônica em vez de criar documentos redundantes.
+- Raiz exclusiva do Codex: C:\Projeto\git\ai-dev-assistant. Repita a restrição em cada tarefa delegada ao Codex. Não crie, modifique ou exclua artefatos fora da raiz, inclusive caches, temporários e subprocessos. Interrompa se uma ferramenta exigir escrita externa. Limpe temporários próprios ao concluir e preserve evidências e alterações preexistentes. Confirme o destino real antes de excluir e não siga junctions ou symlinks.
+- Downloads, instalações, Git write, empacotamento, alteração de registros históricos ou reinicialização de MongoDB exigem autorização específica. Não registre credenciais, tokens ou segredos em código, documentos, logs ou memória.
 
-## Arquitetura obrigatória
+## Contratos obrigatórios
 
-O produto é um único VSIX com um Custom Agent nativo do GitHub Copilot e memória local.
-O GitHub Copilot, por meio do model picker nativo, é a única IA do produto.
-
-### Nunca
-
-- Adicionar WebView de chat, chat paralelo próprio na Activity Bar ou seletor próprio de LLM.
-- Adicionar backend, Java, Spring, REST, MongoDB Atlas, Lucene, Docker ou outro daemon
-  além do MongoDB local definido na ADR 0002 como requisito.
-- Fixar `model:` no arquivo `.agent.md`.
-- Declarar `tools:` de modo a restringir o agente às tools de memória.
-- Substituir as tools nativas do Copilot pelas tools `searchMemory` e `saveMemory`.
-- Alterar a arquitetura sem justificativa documentada em ADR.
-
-### Sempre
-
-- Preservar pesquisa e descoberta em todo o workspace, leitura de arquivos fechados,
-  edição multiarquivo, terminal, build e testes conforme as permissões nativas.
-- Preservar o model picker nativo do Copilot e o único VSIX como produto final.
-- Manter ONNX lazy: não carregar `onnxruntime-web` nem gerar embedding antes de um exact
-  miss; reutilizar a inicialização e a única `InferenceSession` compartilhada.
-- Manter `searchMemory` e `saveMemory` como ferramentas
-  complementares, locais e sem acesso à internet ou outro LLM.
-
-## Regra central
-
-Toda solicitação técnica tratada pelo AI Dev Assistant deve consultar primeiro a memória
-local antes de produzir uma nova solução técnica dentro do agent loop. Isso fornece
-contexto complementar e não impede o Copilot de pesquisar, ler, editar ou validar o
-workspace com suas ferramentas nativas.
+- Um único VSIX, com o Custom Agent nativo do GitHub Copilot, MongoDB local e memória técnica local. GitHub Copilot é a única IA generativa. Preserve o seletor e as ferramentas nativas e não fixe modelo ou restrinja o agente às ferramentas de memória.
+- Preserve a WebView existente, autorizada pelo [ADS-003](docs/ADS-003_PRESENTATION_ARCHITECTURE_GATE.md) e pelo [ADR 0005](docs/decisions/0005-local-chat-webview.md). Outra superfície, migração, ampliação ou substituição exige decisão HUMAN e ADR.
+- A memória é consultada antes de produzir uma nova solução técnica no ciclo do produto. Busca exata antes de embeddings, com inicialização e sessão ONNX compartilhadas. As tools de memória são locais e complementares. Use o workspace escolhido pelo HUMAN e preserve o isolamento lógico. Não crie isolamento operacional artificial.
+- Preserve Workspace Trust, autorização para cada efeito, procedência, proteção contra sobrescrita e separação entre recuperar conhecimento e autorizar ações. Valem os [limites do produto](docs/product-specification.md).
+- Não acrescente backend, Java ou Spring como infraestrutura, REST, Lucene, Docker, MongoDB Atlas, outro daemon ou provedor de IA. R9 e NLI seguem suspensos, especialistas G1 desabilitados e ADS-D005 bloqueia a integração especializada em produção.

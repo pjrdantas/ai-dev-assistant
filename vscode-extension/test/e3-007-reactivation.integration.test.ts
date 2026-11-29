@@ -4,8 +4,8 @@ import test from 'node:test';
 import { MongoClient } from 'mongodb';
 import type { Document } from 'mongodb';
 
-import { MongoConnectionManager } from '../src/mongoConnectionManager.js';
-import { MongoMemoryStore } from '../src/mongoMemoryStore.js';
+import { MongoConnectionManager } from '../src/infrastructure/mongo/mongoConnectionManager.js';
+import { MongoMemoryStore } from '../src/infrastructure/mongo/mongoMemoryStore.js';
 
 test('E3-007: reativação em lote e individual ignora memórias sensíveis', async (t) => {
   const uri = ephemeralMongoUri();

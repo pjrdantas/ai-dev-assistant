@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runBeforeSearch } from '../src/searchPreparation.js';
+import { runBeforeSearch } from '../src/knowledge/searchPreparation.js';
 
 test('AUD-01 continua a busca quando a promoção falha e sanitiza o diagnóstico', async () => {
   let searched = false;
