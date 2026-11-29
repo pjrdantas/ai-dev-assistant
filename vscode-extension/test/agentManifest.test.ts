@@ -5,6 +5,21 @@ import test from 'node:test';
 
 const extensionRoot = process.cwd();
 
+function isCommitPinnedGraphicReference(reference: string, expectedPath: string): boolean {
+  try {
+    const url = new URL(reference);
+    const [owner, repository, commit, ...assetPath] = url.pathname.split('/').filter(Boolean);
+    return url.protocol === 'https:'
+      && url.hostname === 'raw.githubusercontent.com'
+      && owner === 'pjrdantas'
+      && repository === 'ai-dev-assistant'
+      && /^[a-f0-9]{40}$/i.test(commit ?? '')
+      && assetPath.join('/') === expectedPath;
+  } catch {
+    return false;
+  }
+}
+
 test('contribui o Custom Agent e as tools de memória sem restringir ferramentas nativas ou modelo', async () => {
   const manifest = JSON.parse(await readFile(join(extensionRoot, 'package.json'), 'utf8')) as {
     readonly contributes: {
@@ -53,12 +68,24 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
     const references = [...markup.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/g)].map((match) => match[1]!);
     for (const resource of visualResources.filter((item) => item.endsWith('.png') && item !== 'ai-dev-assistant-icon.png')) {
       const expectedReference = `${readme.prefix}${resource}`;
-      assert.ok(references.includes(expectedReference), `${readme.path} must reference ${expectedReference}`);
+      const repositoryPath = readme.prefix === 'media/' ? `vscode-extension/${expectedReference}` : expectedReference;
+      const hasExpectedReference = references.includes(expectedReference)
+        || references.some((reference) => isCommitPinnedGraphicReference(reference, repositoryPath));
+      assert.ok(hasExpectedReference, `${readme.path} must reference ${expectedReference} or its HTTPS commit-pinned URL`);
     }
     const expectedProductIcon = `${readme.prefix}ai-dev-assistant-icon.png`;
-    assert.ok(references.includes(expectedProductIcon), `${readme.path} must reference ${expectedProductIcon}`);
+    const productIconPath = readme.prefix === 'media/' ? `vscode-extension/${expectedProductIcon}` : expectedProductIcon;
+    const hasProductIconReference = references.includes(expectedProductIcon)
+      || references.some((reference) => isCommitPinnedGraphicReference(reference, productIconPath));
+    assert.ok(hasProductIconReference, `${readme.path} must reference ${expectedProductIcon} or its HTTPS commit-pinned URL`);
     for (const reference of references) {
-      await readFile(join(readme.base, reference));
+      if (reference.startsWith('https://')) {
+        const resource = reference.split('/').at(-1)!;
+        assert.ok(visualResources.includes(resource), `${readme.path} must reference a known product graphic`);
+        await readFile(join(extensionRoot, 'media', resource));
+      } else {
+        await readFile(join(readme.base, reference));
+      }
     }
   }
   assert.ok(packageManifest.activationEvents?.includes('onView:aiDevAssistant.control'));
