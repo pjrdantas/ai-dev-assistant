@@ -1,5 +1,8 @@
 import { Db, Document, MongoClient, MongoClientOptions } from 'mongodb';
 
+const MONGO_CONNECT_TIMEOUT_MS = 30_000;
+const MONGO_SERVER_SELECTION_TIMEOUT_MS = 30_000;
+
 export interface MongoConnectionConfiguration {
   readonly uri: string;
   readonly database: string;
@@ -146,8 +149,8 @@ export class MongoConnectionManager {
 
   private async connect(): Promise<Db> {
     const client = this.client ??= this.clientFactory(this.configuration.uri, {
-      serverSelectionTimeoutMS: 1_500,
-      connectTimeoutMS: 1_500,
+      serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
+      connectTimeoutMS: MONGO_CONNECT_TIMEOUT_MS,
       appName: 'AI Dev Assistant',
     });
     try {
@@ -232,7 +235,11 @@ async function restoreLegacyExactIndex(
   clientFactory: (uri: string, options: MongoClientOptions) => MongoClient,
   _diagnosticLogger: MongoConnectionDiagnosticLogger,
 ): Promise<void> {
-  const activeClient = client ?? clientFactory(configuration.uri, { serverSelectionTimeoutMS: 1_500, connectTimeoutMS: 1_500, appName: 'AI Dev Assistant' });
+  const activeClient = client ?? clientFactory(configuration.uri, {
+    serverSelectionTimeoutMS: MONGO_SERVER_SELECTION_TIMEOUT_MS,
+    connectTimeoutMS: MONGO_CONNECT_TIMEOUT_MS,
+    appName: 'AI Dev Assistant',
+  });
   try {
     if (client === undefined) await activeClient.connect();
     await activeClient.db(configuration.database).collection('memories').createIndex(

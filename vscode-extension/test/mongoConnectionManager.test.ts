@@ -3,6 +3,30 @@ import test from 'node:test';
 
 import { MongoConnectionManager, redactUri, sanitizeDiagnosticText } from '../src/infrastructure/mongo/mongoConnectionManager.js';
 
+test('usa o limite padrão do driver para handshake e seleção de servidor', async () => {
+  let serverSelectionTimeoutMS: number | undefined;
+  let connectTimeoutMS: number | undefined;
+  const database = { collection() { return {}; } };
+  const client = {
+    async connect() {},
+    db() { return database; },
+    async close() {},
+  };
+  const manager = new MongoConnectionManager(
+    { uri: 'mongodb://127.0.0.1:27017', database: 'ai_dev_assistant_v2' },
+    (_uri, options) => {
+      serverSelectionTimeoutMS = options.serverSelectionTimeoutMS;
+      connectTimeoutMS = options.connectTimeoutMS;
+      return client as never;
+    },
+  );
+
+  await manager.database();
+  assert.equal(serverSelectionTimeoutMS, 30_000);
+  assert.equal(connectTimeoutMS, 30_000);
+  await manager.close();
+});
+
 test('reutiliza um único MongoClient e cria índices de forma idempotente', async () => {
   let connects = 0; let memoryIndexes = 0; let interactionIndexes = 0;
   const client = {
