@@ -43,7 +43,7 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   assert.equal(packageManifest.name, 'ai-dev-assistant-hia');
   assert.equal(packageManifest.publisher, 'ai-dev-assistant-hia');
   assert.equal(`${packageManifest.publisher}.${packageManifest.name}`, 'ai-dev-assistant-hia.ai-dev-assistant-hia');
-  assert.equal(packageManifest.displayName, 'AI DEV ASSISTANT');
+  assert.equal(packageManifest.displayName, 'AI DEV ASSISTANT — HIA');
   assert.equal(packageManifest.version, '0.1.15');
   assert.equal(packageManifest.icon, 'media/ai-dev-assistant-icon.png');
   const marketplaceIcon = await readFile(join(extensionRoot, packageManifest.icon!));
