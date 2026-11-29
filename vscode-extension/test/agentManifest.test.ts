@@ -24,7 +24,8 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   const agentPath = manifest.contributes.chatAgents?.[0]?.path;
   const packageJson = await readFile(join(extensionRoot, 'package.json'), 'utf8');
   assert.ok(!manifest.contributes.commands?.some((command) => command.command === 'aiDevAssistant.queryLocalMemory'));
-  const packageManifest = JSON.parse(packageJson) as { readonly activationEvents?: readonly string[] };
+  const packageManifest = JSON.parse(packageJson) as { readonly version?: string; readonly activationEvents?: readonly string[] };
+  assert.equal(packageManifest.version, '0.1.15');
   assert.ok(packageManifest.activationEvents?.includes('onView:aiDevAssistant.control'));
   assert.ok(packageManifest.activationEvents?.includes('onView:aiDevAssistant.view'));
   assert.ok(packageManifest.activationEvents?.includes('onCommand:aiDevAssistant.mongodbStatus'));
@@ -117,7 +118,7 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   assert.doesNotMatch(extension, /configurationCoordinator\.reconcile\(/);
   assert.doesNotMatch(extension, /onDidChangeConfiguration/);
   assert.match(extension, /getConfiguration\('aiDevAssistant\.mongodb'\)/);
-  assert.match(packageJson, /"version": "0\.1\.15-dev\.1"/);
+  assert.match(packageJson, /"version": "0\.1\.15"/);
 
   const hookRunner = await readFile(join(extensionRoot, 'src', 'interactions', 'interactionHookRunner.ts'), 'utf8');
   assert.match(hookRunner, /normalizeHookInput/);

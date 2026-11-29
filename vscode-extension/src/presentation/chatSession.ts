@@ -261,7 +261,7 @@ export class ChatSessionController {
       const g1 = this.g1Evaluator === undefined ? undefined : await this.g1Evaluator.evaluate(prompt, workspaceKey, result);
       const intent = localActionIntent(prompt);
       const localAllowed = result.matchType === 'FULL' && result.contextCompatible && g1?.executionAuthorization !== 'BLOCKED';
-      const testRequested = intent.testing || (localAllowed && intent.maven);
+      const testRequested = intent.maven && (intent.testing || localAllowed);
       const testAvailable = testRequested && validatedJavaMavenContext
         && workspaceRoot !== undefined && this.testExecutor !== undefined && await this.testExecutor.canRun(workspaceRoot);
       const implementationIntent = intent.implementation;

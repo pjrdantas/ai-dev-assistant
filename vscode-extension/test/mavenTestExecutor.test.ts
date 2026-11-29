@@ -12,7 +12,7 @@ test('executa somente mvn test após validação do workspace', async () => {
   await writeFile(join(root, 'pom.xml'), '<project/>');
   await mkdir(join(root, 'src', 'main', 'java'), { recursive: true });
   try {
-    const executor = new MavenTestExecutor({ isTrusted: () => true, workspaceFolders: () => [root], runner: { async run(command, args) { calls.push([command, ...args]); return { exitCode: 0, output: 'Tests run: 1, Failures: 0, Errors: 0, Skipped: 0', durationMs: 12 }; } } });
+    const executor = new MavenTestExecutor({ isTrusted: () => true, workspaceFolders: () => [root], runner: { async run(command, args) { calls.push([command, ...args]); return { exitCode: 0, output: '[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider\nTests run: 1, Failures: 0, Errors: 0, Skipped: 0', durationMs: 12 }; } } });
     assert.equal(await executor.canRun(root), true);
     const result = await executor.run(root);
     assert.equal(result.status, 'PASSED'); assert.equal(result.totalTests, 1); assert.equal(result.passedTests, 1); assert.ok(calls[0]?.some((argument) => argument.includes('test')));

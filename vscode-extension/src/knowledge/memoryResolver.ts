@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { MatchType } from './memoryMatch.js';
 import type { ProjectContext, ProjectContextProvider } from '../context/projectContextContracts.js';
 import type { LocalEmbeddingProvider } from '../infrastructure/onnx/localEmbeddingProvider.js';
-import { memoryScope, normalizePrompt } from '../infrastructure/file/localMemoryStore.js';
+import { memoryScope, normalizePrompt, projectContextKey } from '../infrastructure/file/localMemoryStore.js';
 import type { LocalKnowledge, LocalMemoryMatch, MemoryRepository } from './memoryRepository.js';
 import { MongoMemoryUnavailableError } from '../infrastructure/mongo/mongoConnectionManager.js';
 import { sanitizePrompt } from '../security/promptSanitization.js';
@@ -85,7 +85,8 @@ export class MemoryResolver {
     if (exact !== undefined && (!requiresTechnicalEvidence(prompt) || confirmsTechnicalEquivalence(prompt, exact.originalRequest, exact.response))) {
       if (!this.isCurrentWorkspace(workspaceKey)) return none();
       if (containsSensitiveContent(exact.originalRequest) || containsSensitiveContent(exact.response)) return none();
-      const reused = await this.requireReuse(exact.id);
+      const reused = await this.requireReuse(exact.id, workspaceKey, projectContextKey(context));
+      if (reused === undefined) return none();
       if (!this.isCurrentWorkspace(workspaceKey)) return none();
       this.diagnoseExact(prompt, queryKind, reused.id, 'MEMORY');
       return full(reused, 1);
@@ -111,6 +112,15 @@ export class MemoryResolver {
     const embedding = await this.embeddings.generate(prompt);
     const queryEmbeddingMs = performance.now() - semanticStarted;
     if (!this.isCurrentWorkspace(workspaceKey)) return none();
+    if (workspaceKey !== undefined && this.interactions?.recordSearchEmbedding !== undefined) {
+      try {
+        await this.interactions.recordSearchEmbedding(embedding, [workspaceKey]);
+      } catch (error) {
+        if (error instanceof MongoMemoryUnavailableError) return unavailable();
+        throw error;
+      }
+      if (!this.isCurrentWorkspace(workspaceKey)) return none();
+    }
     const indexingStarted = performance.now();
     let indexEmbeddingMs = 0;
     let indexEmbeddingCalls = 0;
@@ -158,7 +168,8 @@ export class MemoryResolver {
     const safeCandidates = candidates.filter((candidate) => candidate.knowledge.response.trim() !== '' && !containsSensitiveContent(candidate.knowledge.originalRequest) && !containsSensitiveContent(candidate.knowledge.response));
     const reconciled = await this.reconcileExactLegacyCandidate(prompt, context, workspaceKey, safeCandidates);
     if (reconciled !== undefined && (!requiresTechnicalEvidence(prompt) || confirmsTechnicalEquivalence(prompt, reconciled.originalRequest, reconciled.response))) {
-      const reused = await this.requireReuse(reconciled.id);
+      const reused = await this.requireReuse(reconciled.id, workspaceKey, projectContextKey(context));
+      if (reused === undefined) return none();
       if (!this.isCurrentWorkspace(workspaceKey)) return none();
       this.diagnose(scopeRequest, queryKind, candidates, 'FULL', 'SEMANTIC_FULL', reused.id, interactionCandidates, 'MEMORY', metrics());
       return full(reused, 1);
@@ -178,7 +189,8 @@ export class MemoryResolver {
         this.diagnose(scopeRequest, queryKind, candidates, 'FULL', 'SEMANTIC_FULL', bestFull.interaction.interactionId, interactionCandidates, 'INTERACTION', metrics());
         return { matchType: 'FULL', origin: 'INTERACTION', similarity: bestFull.similarity, contextCompatible: true, memoryId: bestFull.interaction.interactionId, reusableSolution: bestFull.interaction.response };
       }
-      const reused = await this.requireReuse(bestFull.knowledge.id);
+      const reused = await this.requireReuse(bestFull.knowledge.id, workspaceKey, projectContextKey(context));
+      if (reused === undefined) return none();
       if (!this.isCurrentWorkspace(workspaceKey)) return none();
       this.diagnose(scopeRequest, queryKind, candidates, 'FULL', 'SEMANTIC_FULL', reused.id, interactionCandidates, 'MEMORY', metrics());
       return full(reused, bestFull.similarity);
@@ -195,8 +207,10 @@ export class MemoryResolver {
       this.diagnose(scopeRequest, queryKind, candidates, 'PARTIAL', 'SEMANTIC_PARTIAL', bestPartial.interaction.interactionId, interactionCandidates, 'INTERACTION', metrics());
       return { matchType: 'PARTIAL', origin: 'INTERACTION', similarity: bestPartial.similarity, contextCompatible: true, memoryId: bestPartial.interaction.interactionId, reusableSolution: bestPartial.interaction.response };
     }
-    this.diagnose(scopeRequest, queryKind, safeCandidates, 'PARTIAL', 'SEMANTIC_PARTIAL', bestPartial.knowledge.id, interactionCandidates, 'MEMORY', metrics());
-    return partialResult(bestPartial);
+    const reused = await this.requireReuse(bestPartial.knowledge.id, workspaceKey, projectContextKey(context));
+    if (reused === undefined || !this.isCurrentWorkspace(workspaceKey)) return none();
+    this.diagnose(scopeRequest, queryKind, safeCandidates, 'PARTIAL', 'SEMANTIC_PARTIAL', reused.id, interactionCandidates, 'MEMORY', metrics());
+    return partialResult({ ...bestPartial, knowledge: reused });
   }
 
   private diagnose(scopeRequest: string, queryKind: 'ORIGINAL' | 'SEMANTIC', candidates: readonly LocalMemoryMatch[], matchType: MatchType, reason: MemorySearchDiagnostic['reason'], selectedMemoryId?: string, interactionCandidates: readonly InteractionSemanticMatch[] = [], selectedOrigin?: 'MEMORY' | 'INTERACTION', semanticMetrics?: MemorySearchDiagnostic['semanticMetrics']): void {
@@ -243,9 +257,12 @@ export class MemoryResolver {
     return provider.currentWorkspaceKeys?.().includes(expectedWorkspaceKey) ?? false;
   }
 
-  private async requireReuse(id: string): Promise<LocalKnowledge> {
+  private async requireReuse(id: string, workspaceKey: string | undefined, expectedContextKey: string): Promise<LocalKnowledge | undefined> {
     const reused = await this.memory.registerReuse(id);
-    if (reused === undefined) throw new Error('Conhecimento local não encontrado para reutilização.');
+    if (reused === undefined || reused.id !== id || reused.response.trim() === ''
+      || containsSensitiveContent(reused.originalRequest) || containsSensitiveContent(reused.response)
+      || reused.contextKey !== expectedContextKey
+      || (memoryScope(reused) === 'WORKSPACE' && reused.workspaceKey !== workspaceKey)) return undefined;
     return reused;
   }
 
@@ -283,8 +300,13 @@ function unavailable(): MemorySearchResult { return { matchType: 'NONE', context
 // The technical verifier covers a limited set of contracts, so it cannot attest changes to free-form scope.
 function confirmsSemanticFull(prompt: string, originalRequest: string, response: string): boolean {
   const historical = sanitizePrompt(originalRequest);
+  if (confirmsParaphraseScope(prompt, historical, response)) return true;
   const intent = classifyRequestIntent(prompt);
-  if (intent === 'CONCEPTUAL') return confirmsTechnicalEquivalence(prompt, historical, response);
+  if (intent === 'CONCEPTUAL') {
+    return requiresTechnicalEvidence(prompt)
+      ? confirmsTechnicalEquivalence(prompt, historical, response)
+      : normalizePrompt(historical) === normalizePrompt(prompt);
+  }
   if (intent === 'AMBIGUOUS') return false;
   return (normalizePrompt(historical) === normalizePrompt(prompt) || confirmsParaphraseScope(prompt, historical, response))
     && confirmsTechnicalEquivalence(prompt, historical, response);

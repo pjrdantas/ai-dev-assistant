@@ -7,7 +7,7 @@ import test from 'node:test';
 import { ProjectContext, ProjectContextProvider } from '../src/context/projectContextContracts.js';
 import { LocalEmbeddingProvider } from '../src/infrastructure/onnx/localEmbeddingProvider.js';
 import { LocalMemoryService, SEMANTIC_DEDUPLICATION_THRESHOLD } from '../src/knowledge/localMemoryService.js';
-import { FileLocalMemoryStore, normalizePrompt } from '../src/infrastructure/file/localMemoryStore.js';
+import { FileLocalMemoryStore, normalizePrompt, projectContextKey } from '../src/infrastructure/file/localMemoryStore.js';
 import type { LocalKnowledge, LocalMemoryMatch, MemoryRepository as LocalMemoryStore } from '../src/knowledge/memoryRepository.js';
 import { MongoMemoryUnavailableError } from '../src/infrastructure/mongo/mongoConnectionManager.js';
 import { sanitizePrompt } from '../src/security/promptSanitization.js';
@@ -584,6 +584,7 @@ test('recupera como FULL uma explicação conceitual coberta por resposta semân
   const originalRequest = 'Em Java 21, preciso reutilizar uma implementação de int clamp(int valor, int minimo, int maximo). A função devolve o próprio valor dentro dos limites, o mínimo abaixo deles e maximo - 1 no limite superior exclusivo. Se minimo >= maximo, lança IllegalArgumentException. Apresente implementação e exemplos. Consulte primeiro o conhecimento existente e não modifique arquivos nem execute comandos.';
   const response = 'Variante Java de clamp com limite inferior inclusivo e limite superior exclusivo: validar minimo >= maximo e lançar IllegalArgumentException; caso válido retornar Math.max(minimo, Math.min(valor, maximo - 1)).';
   const stored = { ...knowledge('clamp-conceptual-memory', response), originalRequest, normalizedPrompt: normalizePrompt(originalRequest) };
+  Object.assign(stored, { contextKey: projectContextKey(javaContext('25')) });
   const diagnostics: object[] = [];
   const result = await new LocalMemoryService(
     memory({ matches: [match(stored, 0.91, true)], onReuse: () => stored }), embeddings(), contextProvider(javaContext('25')),
@@ -732,7 +733,7 @@ test('diagnóstico registra candidato abaixo do threshold sem transformá-lo em 
   assert.equal(diagnostics[0]?.reason, 'NO_CANDIDATE');
   assert.deepEqual(diagnostics[0]?.candidates[0], {
     memoryId: 'below-threshold', origin: 'MEMORY', similarity: 0.69,
-    contextCompatible: true, technicalEquivalence: true, decision: 'REJECTED', reason: 'BELOW_THRESHOLD',
+    contextCompatible: true, technicalEquivalence: false, decision: 'REJECTED', reason: 'BELOW_THRESHOLD',
   });
 });
 
@@ -753,7 +754,7 @@ test('deduplica as duas formulações reais de pom.xml no mesmo contexto a parti
   assert.equal(replaced, 1);
 });
 
-test('seleciona o melhor candidato compatível para FULL mesmo que outro incompatível seja mais similar', async () => {
+test('não promove solicitação ambígua a FULL mesmo quando há candidatos tecnicamente relacionados', async () => {
   const compatible = {
     ...knowledge('compatible', '```text\nAtualizar endpoint requer mapear a rota e validar a resposta HTTP.\n```'),
     originalRequest: 'Como atualizar endpoint?',
@@ -776,7 +777,7 @@ test('seleciona o melhor candidato compatível para FULL mesmo que outro incompa
 
   const result = await service.search('Como atualizar endpoint?');
 
-  assert.equal(result.matchType, 'FULL');
+  assert.equal(result.matchType, 'PARTIAL');
   assert.equal(result.memoryId, compatible.id);
   assert.equal(result.similarity, 0.92);
   assert.equal(reusedId, compatible.id);
@@ -847,7 +848,7 @@ function embeddings(): LocalEmbeddingProvider {
 }
 
 function knowledge(id: string, response: string): LocalKnowledge {
-  return { id, originalRequest: 'prompt', normalizedPrompt: 'prompt', contextKey: 'context', response, createdAt: '2026-09-14T00:00:00.000Z', lastUsedAt: '2026-09-14T00:00:00.000Z', reuseCount: 0, embedding: [1, 0] };
+  return { id, originalRequest: 'prompt', normalizedPrompt: 'prompt', contextKey: projectContextKey(javaContext('21')), response, createdAt: '2026-09-14T00:00:00.000Z', lastUsedAt: '2026-09-14T00:00:00.000Z', reuseCount: 0, embedding: [1, 0] };
 }
 
 function match(knowledgeEntry: LocalKnowledge, similarity: number, contextCompatible: boolean): LocalMemoryMatch {
@@ -855,12 +856,13 @@ function match(knowledgeEntry: LocalKnowledge, similarity: number, contextCompat
 }
 
 function memory(options: {
+  readonly exact?: LocalKnowledge;
   readonly matches: readonly LocalMemoryMatch[];
   readonly onReuse?: (id: string) => LocalKnowledge;
   readonly failSave?: boolean;
 }): LocalMemoryStore {
   return {
-    async findExact(): Promise<undefined> { return undefined; },
+    async findExact(prompt: string): Promise<LocalKnowledge | undefined> { return options.exact !== undefined && normalizePrompt(prompt) === options.exact.normalizedPrompt ? options.exact : undefined; },
     async findSimilar(): Promise<readonly LocalMemoryMatch[]> { return options.matches; },
     async registerReuse(id: string): Promise<LocalKnowledge> { return options.onReuse?.(id) ?? knowledge(id, 'Resposta'); },
     async save(): Promise<LocalKnowledge> {
@@ -881,10 +883,10 @@ test('requisitos adicionais permanecem PARTIAL mesmo com alta similaridade e res
     ['Explain Java interfaces.', ' Include a migration plan and rollback steps.', 'An interface declares a contract for its implementors.'],
     ['Describe cache eviction.', '\n\nAlso provide a sequence diagram and an alternative for constrained memory.', 'Cache eviction removes entries when the configured capacity is reached.'],
   ] as const) {
-    const stored = { ...knowledge('scope-memory', originalRequest), originalRequest, response };
-    const mem = new LocalMemoryService(memory({ matches: [match(stored, 0.999, true)] }), embeddings(), provider);
+    const stored = { ...knowledge('scope-memory', originalRequest), originalRequest, normalizedPrompt: normalizePrompt(originalRequest), response };
+    const mem = new LocalMemoryService(memory({ exact: stored, matches: [match(stored, 0.999, true)], onReuse: () => stored }), embeddings(), provider);
     const interactions = {
-      async findCompletedExact() { return undefined; },
+      async findCompletedExact(prompt: string) { return normalizePrompt(prompt) === normalizePrompt(originalRequest) ? { interactionId: 'scope-interaction', sessionId: 'session', workspaceKey: origin, originalRequest, response, status: 'COMPLETED' as const, createdAt: new Date(), metadata: { captureSource: 'STOP_TRANSCRIPT' as const, responseProvenance: 'COPILOT_FINAL_ANSWER_V1' as const, responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1', traceDecisionId: 'trace-scope', correlationWorkspaceKey: origin } } : undefined; },
       async findCompletedSimilar() {
         return [{ similarity: 0.999, interaction: { interactionId: 'scope-interaction', sessionId: 'session',
           workspaceKey: origin, originalRequest, response, status: 'COMPLETED' as const, createdAt: new Date() } }];
@@ -893,7 +895,7 @@ test('requisitos adicionais permanecem PARTIAL mesmo com alta similaridade e res
     const capture = new LocalMemoryService(memory({ matches: [] }), embeddings(), provider, undefined, interactions);
     for (const service of [mem, capture]) {
       const modified = await service.search(originalRequest + (extra.startsWith('Adicionalmente') ? ' ' : '') + extra);
-      assert.equal(modified.matchType, 'PARTIAL');
+      assert.equal(modified.matchType, 'PARTIAL', `${originalRequest} | ${extra}`);
       assert.equal(modified.reusableSolution, response);
       assert.equal((await service.search(originalRequest)).matchType, 'FULL');
     }

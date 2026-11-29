@@ -46,16 +46,18 @@ test('preserva caracteres especiais em argumento único, sem shell nem stdin', a
   assert.equal('input' in calls[0]!, false);
 });
 
-test('recusa prompt acima do limite Windows sem iniciar o executor e rejeita NUL', async () => {
+test('aplica limite de linha somente no Windows e rejeita NUL em todas as plataformas', async () => {
   let calls = 0;
   const forwarder = new CopilotForwarder({
     workspacePath: 'C:\\workspace',
     command: 'C:\\VS Code\\Code.exe',
     executor: async () => { calls += 1; return { exitCode: 0 }; },
   });
-  assert.equal((await forwarder.forward('x'.repeat(WINDOWS_COMMAND_LINE_LIMIT))).reason, 'PROMPT_TOO_LARGE');
+  const oversized = await forwarder.forward('x'.repeat(WINDOWS_COMMAND_LINE_LIMIT));
+  if (process.platform === 'win32') assert.equal(oversized.reason, 'PROMPT_TOO_LARGE');
+  else assert.equal(oversized.status, 'STARTED');
   assert.equal((await forwarder.forward('antes\0depois')).reason, 'INVALID_PROMPT');
-  assert.equal(calls, 0);
+  assert.equal(calls, process.platform === 'win32' ? 0 : 1);
 });
 
 test('previne encaminhamentos concorrentes duplicados', async () => {

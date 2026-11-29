@@ -8,7 +8,7 @@ import { LocalImplementationPlanner } from '../src/implementation/localImplement
 import { workspaceKey } from '../src/interactions/interactionCapture.js';
 import { mavenFixture } from './fixtures/mavenProjectFixture.js';
 
-const ROOT = 'C:\\isolated\\authorized-workspace';
+const ROOT = path.resolve(path.sep, 'isolated', 'authorized-workspace');
 async function ready(): Promise<ImplementationPlan> {
   return new LocalImplementationPlanner({ async inspect() { return mavenFixture(); } }).plan({
     solution: { matchType: 'FULL', accepted: true, reusableSolution: 'Clamp FULL' }, originalPrompt: 'Crie Clamp.', constraints: ['Não alterar pom.xml'], workspaceRoot: ROOT, workspaceTrusted: true, language: 'JAVA', languageVersion: '21', buildTool: 'MAVEN', packageName: 'com.example.pricing', className: 'Clamp', classType: 'CLASS', requestedFiles: { main: 'src/main/java/com/example/pricing/Clamp.java', test: 'src/test/java/com/example/pricing/ClampTest.java' }, dependencies: [{ groupId: 'org.junit.jupiter', artifactId: 'junit-jupiter' }], unitTests: { required: true, framework: 'JUNIT5', testClassName: 'ClampTest', testMethods: [{ name: 'works', body: 'assertEquals(1, 1);' }] }, acceptanceCriteria: ['compila'], classModel: { className: 'Clamp', classType: 'CLASS', packageName: 'com.example.pricing', methods: [{ name: 'clamp', returnType: 'int', parameters: [], body: 'return 1;', visibility: 'public', static: true }] },

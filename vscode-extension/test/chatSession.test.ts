@@ -222,8 +222,8 @@ test('deriva somente as ações permitidas por estado e match', () => {
   assert.deepEqual(actionsFor({ status: 'ACCEPTED', result: result('FULL'), plan: { eligibility: 'NEEDS_ADAPTATION' } as never, testAvailable: true }), ['RUN_TESTS', 'FORWARD']);
   assert.deepEqual(actionsFor({ status: 'ACCEPTED', result: result('PARTIAL'), testAvailable: true }), ['FORWARD']);
   assert.deepEqual(actionsFor({ status: 'ACCEPTED', result: result('NONE'), testAvailable: true }), ['FORWARD']);
-  assert.deepEqual(actionsFor({ status: 'TEST_RESULT', result: result('FULL'), testAvailable: true, implementationAvailable: true }), ['RUN_TESTS', 'PREPARE_LOCAL']);
-  assert.deepEqual(actionsFor({ status: 'TEST_RESULT', result: result('FULL'), plan: { eligibility: 'READY_TO_APPLY' } as never, testAvailable: true }), ['RUN_TESTS', 'APPLY_LOCAL']);
+  assert.deepEqual(actionsFor({ status: 'TEST_RESULT', result: result('FULL'), testAvailable: true, implementationAvailable: true, implementationIntent: true }), ['RUN_TESTS', 'PREPARE_LOCAL']);
+  assert.deepEqual(actionsFor({ status: 'TEST_RESULT', result: result('FULL'), plan: { eligibility: 'READY_TO_APPLY' } as never, testAvailable: true, implementationIntent: true }), ['RUN_TESTS', 'APPLY_LOCAL']);
 });
 
 test('explica estados de memória e mantém tooltips acessíveis por ação', () => {

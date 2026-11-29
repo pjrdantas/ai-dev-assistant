@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 
 import { LocalImplementationPlanner, type ImplementationPlanRequest, type WorkspaceInspector } from '../src/implementation/localImplementationPlanner.js';
 import { mavenFixture } from './fixtures/mavenProjectFixture.js';
 
-const ROOT = 'C:\\isolated\\maven-project';
+const ROOT = path.resolve(path.sep, 'isolated', 'maven-project');
 
 function request(overrides: Partial<ImplementationPlanRequest> = {}): ImplementationPlanRequest {
   return {

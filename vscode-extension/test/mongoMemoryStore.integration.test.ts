@@ -378,7 +378,7 @@ test('MongoDB real: interaction COMPLETED sem promoção gera SEMANTIC_FULL com 
       { async generate() { return [1, 0]; } }, provider, undefined, interactions,
     );
     const result = await service.search('como configurar cliente HTTP no Spring Boot');
-    assert.equal(result.matchType, 'FULL');
+    assert.equal(result.matchType, 'PARTIAL');
     assert.equal(result.memoryId, 'completed-semantic-without-promotion');
     assert.equal(result.similarity, 1);
     assert.equal((await (await connection.database()).collection('memories').countDocuments({ active: true })), 0);
@@ -471,7 +471,7 @@ test('MongoDB real: promoção seleciona somente a origem do workspace atual', a
     const interactions = new MongoInteractionStore(connection);
     const memory = new MongoMemoryStore(connection);
     const service = new LocalMemoryService(memory, { async generate() { return [1, 0]; } }, { async capture() { return context; }, currentWorkspaceKeys() { return [originA]; } } as ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[] });
-    await interactions.save({ interactionId: 'origin-a', sessionId: 'session-a', workspaceKey: originA, originalRequest: 'pergunta A', response: 'resposta A', status: 'COMPLETED', completedAt: new Date(), createdAt: new Date(), promotionStatus: 'PENDING' });
+    await interactions.save({ interactionId: 'origin-a', sessionId: 'session-a', workspaceKey: originA, originalRequest: 'pergunta A', response: 'resposta A', status: 'COMPLETED', completedAt: new Date(), createdAt: new Date(), promotionStatus: 'PENDING', metadata: { captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1', traceDecisionId: 'trace-origin-a', correlationWorkspaceKey: originA } });
     await interactions.save({ interactionId: 'origin-b', sessionId: 'session-b', workspaceKey: originB, originalRequest: 'pergunta B', response: 'resposta B', status: 'COMPLETED', completedAt: new Date(), createdAt: new Date(), promotionStatus: 'PENDING' });
     await interactions.save({ interactionId: 'without-origin', sessionId: 'session-c', originalRequest: 'pergunta sem origem', response: 'resposta sem origem', status: 'COMPLETED', completedAt: new Date(), createdAt: new Date(), promotionStatus: 'PENDING' });
 
@@ -498,7 +498,7 @@ test('MongoDB real: promoção resolve cwd de subdiretório para a raiz aberta m
     const memory = new MongoMemoryStore(connection);
     const provider = { async capture() { return context; }, currentWorkspaceKeys() { return [root]; } } as ProjectContextProvider & { currentWorkspaceKeys: () => readonly string[] };
     const service = new LocalMemoryService(memory, { async generate() { return [1, 0]; } }, provider);
-    await interactions.save({ interactionId: 'subdir-origin', sessionId: 'session-subdir', workspaceKey: child, cwd: 'C:/workspace-a/apps/service/src', originalRequest: 'pergunta da subpasta', response: 'resposta da subpasta', status: 'COMPLETED', createdAt: new Date(), promotionStatus: 'PENDING' });
+    await interactions.save({ interactionId: 'subdir-origin', sessionId: 'session-subdir', workspaceKey: child, cwd: 'C:/workspace-a/apps/service/src', originalRequest: 'pergunta da subpasta', response: 'resposta da subpasta', status: 'COMPLETED', createdAt: new Date(), promotionStatus: 'PENDING', metadata: { captureSource: 'STOP_TRANSCRIPT', responseProvenance: 'COPILOT_FINAL_ANSWER_V1', responseTurnId: '0', responseInteractionId: 'request', responseMessageId: 'answer', correlationVersion: '1', traceDecisionId: 'trace-subdir-origin', correlationWorkspaceKey: child } });
 
     const origins = [{ workspaceKey: root, normalizedPath: normalizeWorkspacePath('C:/workspace-a')! }];
     await new InteractionPromotionService(interactions, service, () => [root], () => origins).promotePending();
@@ -652,7 +652,7 @@ test('MongoDB real: reconcilia contexto incorreto somente com origem e prompt co
     const old = await store.save('Explique endpoint REST', 'explique endpoint rest', oldContext, 'Resposta reutilizável', [1, 0], { provenance: 'MANUAL', scope: 'SHARED', originWorkspaceKey: originA });
 
     const incompatibleWorkspace = await new LocalMemoryService(store, { async generate() { return [1, 0]; } }, provider(originB, context)).search('Explique endpoint REST');
-    assert.equal(incompatibleWorkspace.matchType, 'PARTIAL');
+    assert.equal(incompatibleWorkspace.matchType, 'NONE');
     assert.equal(incompatibleWorkspace.contextCompatible, false);
 
     const repaired = await new LocalMemoryService(store, { async generate() { return [1, 0]; } }, provider(originA, context)).search('Explique endpoint REST');

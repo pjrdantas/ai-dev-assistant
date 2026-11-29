@@ -105,8 +105,8 @@ test('E3-012: runner aceita eventos Copilot camelCase, completa resposta e isola
     const promptA = 'pergunta do workspace A';
     const promptB = 'pergunta do workspace B';
     await client.db(database).collection('interactions').insertMany([
-      { interactionId: interactionIdA, sessionId: 'camel-session-a', workspaceKey: workspaceA, originalRequest: promptA, status: 'PENDING', createdAt: new Date(), cwd: cwdA, metadata: { source: 'ChatSessionController' } },
-      { interactionId: interactionIdB, sessionId: 'camel-session-b', workspaceKey: workspaceB, originalRequest: promptB, status: 'PENDING', createdAt: new Date(), cwd: cwdB, metadata: { source: 'ChatSessionController' } },
+      { interactionId: interactionIdA, sessionId: 'camel-session-a', workspaceKey: workspaceA, originalRequest: promptA, status: 'PENDING', createdAt: new Date(), cwd: cwdA, metadata: { source: 'AI_DEV_ASSISTANT_CHAT', correlationVersion: '1', captureArmed: 'true' } },
+      { interactionId: interactionIdB, sessionId: 'camel-session-b', workspaceKey: workspaceB, originalRequest: promptB, status: 'PENDING', createdAt: new Date(), cwd: cwdB, metadata: { source: 'AI_DEV_ASSISTANT_CHAT', correlationVersion: '1', captureArmed: 'true' } },
     ]);
     const markerA = formatInteractionCorrelationMarker({ interactionId: interactionIdA, workspaceKey: workspaceA, traceDecisionId: 'synthetic-e3-012-trace-a', classification: 'NONE' });
     const markerB = formatInteractionCorrelationMarker({ interactionId: interactionIdB, workspaceKey: workspaceB, traceDecisionId: 'synthetic-e3-012-trace-b', classification: 'NONE' });
@@ -176,6 +176,9 @@ test('E3-005: transcript acima do limite marca RESPONSE_UNAVAILABLE sem persisti
       status: 'PENDING',
       createdAt: new Date(),
       originalRequest: 'synthetic E3-005 request',
+      workspaceKey: workspaceKey('C:/synthetic/workspace-e3-005'),
+      cwd: 'C:/synthetic/workspace-e3-005',
+      metadata: { source: 'AI_DEV_ASSISTANT_CHAT', correlationVersion: '1', captureArmed: 'true' },
     });
 
     const runner = join(process.cwd(), 'out', 'src', 'interactions', 'interactionHookRunner.js');
@@ -185,7 +188,7 @@ test('E3-005: transcript acima do limite marca RESPONSE_UNAVAILABLE sem persisti
       child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
       child.on('error', reject);
       child.on('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || `runner exit ${code}`)));
-      child.stdin.end(JSON.stringify({ hook_event_name: 'Stop', session_id: sessionId, transcript_path: transcript }));
+      child.stdin.end(JSON.stringify({ hook_event_name: 'Stop', session_id: sessionId, cwd: 'C:/synthetic/workspace-e3-005', transcript_path: transcript }));
     });
 
     const interaction = await client.db(database).collection('interactions').findOne({ sessionId });
@@ -421,7 +424,7 @@ test('E3-001: runner rejeita --mongo-config ausente ou sem argumento e não usa 
       child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
       child.on('error', reject);
       child.on('close', (code) => resolve({ code, stderr }));
-      child.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'synthetic missing config', session_id: 'synthetic-session' }));
+    child.stdin.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'synthetic missing config', session_id: 'synthetic-session', cwd: 'C:/synthetic/workspace' }));
     });
     assert.equal(result.code, 0);
     assert.match(result.stderr, /exige --mongo-config com um caminho explícito/);

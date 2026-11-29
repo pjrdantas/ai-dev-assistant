@@ -237,7 +237,7 @@ test('dois stores não perdem atualizações concorrentes', async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test('preserva a solicitação original e recupera exact, variação trivial e paráfrase de pom.xml', async () => {
+test('preserva solicitação original, recupera exatas e classifica paráfrases semânticas como PARTIAL', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-store-'));
   try {
     const path = join(directory, 'knowledge-v1.json');
@@ -255,8 +255,8 @@ test('preserva a solicitação original e recupera exact, variação trivial e p
     assert.equal(persisted.entries[0]?.normalizedPrompt, normalizePrompt(originalRequest));
     assert.equal((await service.search(originalRequest)).matchType, 'FULL');
     assert.equal((await service.search(' Localize o pom.xml e me mostre as dependências principais ')).matchType, 'FULL');
-    assert.equal((await service.search('Localize o pom.xml e as dependências principais')).matchType, 'FULL');
-    assert.equal((await service.search('Quais são as principais bibliotecas Maven utilizadas neste projeto?')).matchType, 'FULL');
+    assert.equal((await service.search('Localize o pom.xml e as dependências principais')).matchType, 'PARTIAL');
+    assert.equal((await service.search('Quais são as principais bibliotecas Maven utilizadas neste projeto?')).matchType, 'PARTIAL');
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
