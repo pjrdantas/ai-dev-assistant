@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/ai-dev-assistant-icon.png" alt="AI Dev Assistant Lucide Brain Circuit icon" width="128">
+  <img src="https://raw.githubusercontent.com/pjrdantas/ai-dev-assistant/010fa62770dce68c710f389c08b876374fc9a851/vscode-extension/media/ai-dev-assistant-icon.png" alt="AI Dev Assistant Lucide Brain Circuit icon" width="128">
 </p>
 
 <h1 align="center">AI DEV ASSISTANT</h1>
@@ -9,7 +9,7 @@
 > Reuse workspace-relevant technical knowledge before asking GitHub Copilot for a new solution. Token savings are a potential benefit of reuse, not a measured result or a promise of reduced usage.
 
 <p align="center">
-  <img src="media/readme-architecture.png" alt="Implemented AI Dev Assistant product architecture" width="100%">
+  <img src="https://raw.githubusercontent.com/pjrdantas/ai-dev-assistant/010fa62770dce68c710f389c08b876374fc9a851/vscode-extension/media/readme-architecture.png" alt="Implemented AI Dev Assistant product architecture" width="100%">
 </p>
 
 ## A focused memory layer for GitHub Copilot
@@ -21,7 +21,7 @@ Retrieval checks exact matches first. Only after an exact miss may semantic sear
 ## How FULL, PARTIAL and NONE work
 
 <p align="center">
-  <img src="media/readme-full-partial-none.png" alt="Evidence-based FULL, PARTIAL and NONE decision flow" width="100%">
+  <img src="https://raw.githubusercontent.com/pjrdantas/ai-dev-assistant/010fa62770dce68c710f389c08b876374fc9a851/vscode-extension/media/readme-full-partial-none.png" alt="Evidence-based FULL, PARTIAL and NONE decision flow" width="100%">
 </p>
 
 | Result | Meaning | What you can do |
@@ -33,7 +33,7 @@ Retrieval checks exact matches first. Only after an exact miss may semantic sear
 ## Knowledge lifecycle
 
 <p align="center">
-  <img src="media/readme-knowledge-lifecycle.png" alt="Retrieval, authorized Copilot handoff, optional interaction capture and memory reuse" width="100%">
+  <img src="https://raw.githubusercontent.com/pjrdantas/ai-dev-assistant/010fa62770dce68c710f389c08b876374fc9a851/vscode-extension/media/readme-knowledge-lifecycle.png" alt="Retrieval, authorized Copilot handoff, optional interaction capture and memory reuse" width="100%">
 </p>
 
 Automatic interaction capture is optional and consent-based. Its hooks correlate only interactions initiated through the extension and validate a final answer before recording it. A captured interaction is not automatically promoted to reusable memory. Saving a reusable solution is a separate operation, with sensitive-content screening and VS Code tool confirmation when applicable.
@@ -41,7 +41,7 @@ Automatic interaction capture is optional and consent-based. Its hooks correlate
 ## Token usage: a conceptual view
 
 <p align="center">
-  <img src="media/readme-token-context.png" alt="Conceptual context paths without token or savings metrics" width="100%">
+  <img src="https://raw.githubusercontent.com/pjrdantas/ai-dev-assistant/010fa62770dce68c710f389c08b876374fc9a851/vscode-extension/media/readme-token-context.png" alt="Conceptual context paths without token or savings metrics" width="100%">
 </p>
 
 The extension's displayed estimate is local, model-independent and based on stored text (approximately four UTF-8 bytes per estimated token). GitHub Copilot does not expose exact or billed per-model usage to this extension. No measured or guaranteed savings are claimed.

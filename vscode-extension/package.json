@@ -3,7 +3,7 @@
   "displayName": "AI DEV ASSISTANT",
   "description": "Hybrid Intelligence Architecture (HIA): Memória técnica inteligente e economia de tokens para GitHub Copilot.",
   "version": "0.1.15",
-  "publisher": "ai-dev-assistant-local",
+  "publisher": "ai-dev-assistant-hia",
   "author": {
     "name": "Paulo Dantas"
   },

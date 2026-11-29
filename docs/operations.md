@@ -67,6 +67,6 @@ node .\vscode-extension\node_modules\typescript\bin\tsc -p .\vscode-extension\ts
 ```
 
 
-A emissão atualiza out/src/extension.js. Para validar a distribuição com autorização, consulte o [workflow](../.github/workflows/ci.yml) e os [critérios de aceite](mvp-acceptance-criteria.md). Instalação de dependências, testes, verificação ONNX, audit/SBOM, empacotamento e publicação são operações separadas. O comando npm run compile limpa out antes de emitir. Para desinstalar, use code --uninstall-extension ai-dev-assistant-local.ai-dev-assistant.
+A emissão atualiza out/src/extension.js. Para validar a distribuição com autorização, consulte o [workflow](../.github/workflows/ci.yml) e os [critérios de aceite](mvp-acceptance-criteria.md). Instalação de dependências, testes, verificação ONNX, audit/SBOM, empacotamento e publicação são operações separadas. O comando npm run compile limpa out antes de emitir. Para desinstalar, use code --uninstall-extension ai-dev-assistant-hia.ai-dev-assistant.
 
 A extensão apresenta estimativas locais de tokens. Economia exige observação equivalente e medição disponível do serviço; os limites experimentais vigentes estão na [arquitetura](architecture.md#estado-experimental-de-arquitetura-e-governanca).
