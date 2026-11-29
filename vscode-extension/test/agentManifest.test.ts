@@ -39,7 +39,11 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   const agentPath = manifest.contributes.chatAgents?.[0]?.path;
   const packageJson = await readFile(join(extensionRoot, 'package.json'), 'utf8');
   assert.ok(!manifest.contributes.commands?.some((command) => command.command === 'aiDevAssistant.queryLocalMemory'));
-  const packageManifest = JSON.parse(packageJson) as { readonly version?: string; readonly icon?: string; readonly activationEvents?: readonly string[] };
+  const packageManifest = JSON.parse(packageJson) as { readonly name?: string; readonly publisher?: string; readonly displayName?: string; readonly version?: string; readonly icon?: string; readonly activationEvents?: readonly string[] };
+  assert.equal(packageManifest.name, 'ai-dev-assistant-hia');
+  assert.equal(packageManifest.publisher, 'ai-dev-assistant-hia');
+  assert.equal(`${packageManifest.publisher}.${packageManifest.name}`, 'ai-dev-assistant-hia.ai-dev-assistant-hia');
+  assert.equal(packageManifest.displayName, 'AI DEV ASSISTANT');
   assert.equal(packageManifest.version, '0.1.15');
   assert.equal(packageManifest.icon, 'media/ai-dev-assistant-icon.png');
   const marketplaceIcon = await readFile(join(extensionRoot, packageManifest.icon!));
