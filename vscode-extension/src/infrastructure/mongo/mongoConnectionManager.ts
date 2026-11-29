@@ -136,6 +136,7 @@ export class MongoConnectionManager {
 
   public async updateConfiguration(configuration: MongoConnectionConfiguration): Promise<void> {
     await this.enqueueLifecycle(async () => {
+      if (this.configuration.uri === configuration.uri && this.configuration.database === configuration.database) return;
       await this.closeNow();
       this.configuration = configuration;
     });

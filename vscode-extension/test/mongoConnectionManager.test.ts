@@ -45,6 +45,48 @@ test('não encerra o cliente enquanto a conexão está em andamento', async () =
   assert.equal(closes, 1);
 });
 
+test('preserva cliente durante leitura em andamento se configuração reconciliada não mudou', async () => {
+  let finishRead!: (value: string) => void;
+  let interruptRead!: (error: Error) => void;
+  let markReadStarted!: () => void;
+  const readStarted = new Promise<void>((resolve) => { markReadStarted = resolve; });
+  let closeCalls = 0;
+  const database = {
+    collection() {
+      return {
+        findOne() {
+          markReadStarted();
+          return new Promise<string>((resolve, reject) => {
+            finishRead = resolve;
+            interruptRead = reject;
+          });
+        },
+      };
+    },
+  };
+  const client = {
+    async connect() {},
+    db() { return database; },
+    async close() {
+      closeCalls += 1;
+      interruptRead?.(new Error('Operation interrupted because client was closed'));
+    },
+  };
+  const configuration = { uri: 'mongodb://127.0.0.1:27017', database: 'ai_dev_assistant' };
+  const manager = new MongoConnectionManager(configuration, () => client as never);
+
+  const historyRead = (async () => (await manager.database()).collection('interactions').findOne())();
+  const settledRead = historyRead.then((value) => ({ value }), (error: unknown) => ({ error }));
+  await readStarted;
+  await manager.updateConfiguration({ ...configuration });
+  assert.equal(closeCalls, 0);
+  finishRead('history restored');
+  assert.deepEqual(await settledRead, { value: 'history restored' });
+  assert.equal(await manager.database(), database);
+  await manager.close();
+  assert.equal(closeCalls, 1);
+});
+
 test('cria um novo cliente após encerramento e não reutiliza cliente com conexão falha', async () => {
   const databases = [{ collection() { return {}; } }, { collection() { return {}; } }];
   let factoryCalls = 0;
