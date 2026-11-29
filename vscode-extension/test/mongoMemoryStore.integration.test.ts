@@ -20,18 +20,22 @@ const SEARCH_MEMORY_TOOL = 'ai-dev-assistant_searchMemory';
 const SAVE_MEMORY_TOOL = 'ai-dev-assistant_saveMemory';
 const testMongoUri = requiredEphemeralMongoUri();
 
-test('MongoDB + MiniLM real: as duas perguntas clamp recuperam a interação COMPLETED sem depender da promoção', async (t) => {
+test('MongoDB + MiniLM real: clamp recupera referência semântica e só confirma FULL após captura exata', async (t) => {
   const databaseName = `ai_dev_assistant_clamp_${randomUUID().replaceAll('-', '')}`;
   const connection = new MongoConnectionManager({ uri: testMongoUri, database: databaseName });
   const origin = workspaceKey('C:/workspace-java-clamp')!;
   const requestA = 'Implemente clamp(int valor, int minimo, int maximo) em Java 21, com intervalo inclusivo, tratamento de limites invertidos e exemplos de uso.';
-  const requestB = 'Preciso de uma função em Java 21 chamada clamp(int valor, int minimo, int maximo). Ela deve manter um número dentro de dois limites, incluindo os extremos. Se receber um valor menor, devolve o mínimo; se ultrapassar o máximo, devolve o máximo; caso contrário, mantém o próprio valor. Se os limites estiverem invertidos, deve lançar IllegalArgumentException. Mostre exemplos para todos esses cenários.';
-  const solution = `public static int clamp(int valor, int minimo, int maximo) {
+  const requestB = 'Implemente uma função em Java 21 chamada clamp(int valor, int minimo, int maximo). Ela deve manter um número dentro de dois limites, incluindo os extremos. Se receber um valor menor, devolve o mínimo; se ultrapassar o máximo, devolve o máximo; caso contrário, mantém o próprio valor. Se os limites estiverem invertidos, deve lançar IllegalArgumentException. Mostre exemplos para todos esses cenários.';
+  const solution = `\`\`\`java
+public static int clamp(int valor, int minimo, int maximo) {
   if (minimo > maximo) throw new IllegalArgumentException("limites invertidos");
   return Math.max(minimo, Math.min(valor, maximo));
 }
+\`\`\`
 
-Valores menores retornam o mínimo, valores maiores retornam o máximo, os extremos são inclusivos e os exemplos cobrem os três cenários e os limites invertidos.`;
+Exemplos: clamp(-1, 0, 10) retorna 0; clamp(11, 0, 10) retorna 10; clamp(5, 0, 10) retorna 5.
+Os extremos são inclusivos: clamp(0, 0, 10) retorna 0 e clamp(10, 0, 10) retorna 10.
+clamp(5, 10, 0) lança IllegalArgumentException.`;
   try {
     try { await connection.database(); } catch (error) { if (error instanceof MongoMemoryUnavailableError) { t.skip('MongoDB efêmero indisponível'); return; } throw error; }
     const interactions = new MongoInteractionStore(connection);
@@ -61,11 +65,13 @@ Valores menores retornam o mínimo, valores maiores retornam o máximo, os extre
     assert.equal(saved.reusedExistingKnowledge, false);
 
     const second = await service.search(requestB);
-    assert.equal(second.matchType, 'FULL');
-    assert.equal(second.memoryId, saved.memoryId);
+    // Uma paráfrase de código não comprova equivalência integral de escopo.
+    assert.equal(second.matchType, 'PARTIAL');
+    assert.equal(second.reusableSolution, solution);
     assert.ok(second.similarity !== undefined && second.similarity < 0.90, `fixture deve exercer confirmação abaixo de 0.90: ${second.similarity}`);
     const secondDiagnostic = diagnostics.at(-1) as { reason: string; candidates: readonly { memoryId: string }[] };
-    assert.equal(secondDiagnostic.reason, 'SEMANTIC_FULL');
+    assert.equal(secondDiagnostic.reason, 'SEMANTIC_PARTIAL');
+    assert.ok(secondDiagnostic.candidates.some((candidate) => candidate.memoryId === saved.memoryId), 'a memória salva deve participar da consulta semântica');
     assert.ok(secondDiagnostic.candidates.some((candidate) => candidate.memoryId === firstInteractionId), 'a interação COMPLETED deve participar da consulta semântica');
     assert.equal((await (await connection.database()).collection('memories').countDocuments({ active: true })), 1);
     assert.equal((await (await connection.database()).collection('interactions').countDocuments({ status: 'COMPLETED' })), 1);
@@ -85,6 +91,8 @@ Valores menores retornam o mínimo, valores maiores retornam o máximo, os extre
     assert.equal(exact.matchType, 'FULL');
     assert.equal(exact.similarity, 1);
     assert.equal(exact.memoryId, 'clamp-second-interaction');
+    assert.equal(exact.origin, 'INTERACTION');
+    assert.equal(exact.reusableSolution, solution);
   } finally {
     try { await (await connection.database()).dropDatabase(); } catch { /* no database to clean */ }
     await connection.close();

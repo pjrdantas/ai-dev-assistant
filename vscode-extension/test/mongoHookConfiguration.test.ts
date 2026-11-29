@@ -95,8 +95,8 @@ test('E3-012: runner aceita eventos Copilot camelCase, completa resposta e isola
     connected = true;
     home = await mkdtemp(join(tmpdir(), 'ai-dev-assistant-e3-012-'));
     const installation = await installAgentScopedHookRunner(home, 'node', 'runner.js', { uri: testMongoUri, database });
-    const runner = join(process.cwd(), 'out', 'src', 'interactions', 'interactionHookRunner.js');
     const cwdA = 'C:/synthetic/workspace-a';
+    const runner = join(__dirname, '..', 'src', 'interactions', 'interactionHookRunner.js');
     const cwdB = 'C:/synthetic/workspace-b';
     const interactionIdA = 'synthetic-e3-012-interaction-a';
     const interactionIdB = 'synthetic-e3-012-interaction-b';
@@ -119,7 +119,12 @@ test('E3-012: runner aceita eventos Copilot camelCase, completa resposta e isola
       child.stdin.end(JSON.stringify(event));
     });
     const transcript = join(home, 'transcript.jsonl');
-    await writeFile(transcript, '{"role":"assistant","content":"resposta final do workspace A"}\n', 'utf8');
+    const turn = { turnId: 0, interactionId: 'copilot-request-a' };
+    const events = [
+      { type: 'user.message', data: { ...turn, content: `${markerA}\n\n${promptA}` } },
+      { type: 'assistant.message', data: { ...turn, messageId: 'answer-a', phase: 'final_answer', content: 'resposta final do workspace A' } },
+    ];
+    await writeFile(transcript, events.map((event) => JSON.stringify(event)).join('\n') + '\n', 'utf8');
     await run({ sessionId: 'camel-session-a', prompt: `${markerA}\n\n${promptA}`, timestamp: Date.now(), cwd: cwdA });
     const pending = await client.db(database).collection('interactions').findOne({ sessionId: 'camel-session-a' });
     assert.equal(pending?.status, 'PENDING');
@@ -127,7 +132,9 @@ test('E3-012: runner aceita eventos Copilot camelCase, completa resposta e isola
     const completed = await client.db(database).collection('interactions').findOne({ sessionId: 'camel-session-a' });
     assert.equal(completed?.status, 'COMPLETED');
     assert.equal(completed?.response, 'resposta final do workspace A');
-    assert.notEqual(completed?.workspaceKey, undefined);
+    assert.equal(completed?.workspaceKey, workspaceA);
+    assert.equal(completed?.metadata?.responseProvenance, 'COPILOT_FINAL_ANSWER_V1');
+    assert.equal(completed?.metadata?.responseMessageId, 'answer-a');
 
     await run({ sessionId: 'camel-session-b', prompt: `${markerB}\n\n${promptB}`, timestamp: Date.now(), cwd: cwdB });
     const records = await client.db(database).collection('interactions').find({}).toArray();
