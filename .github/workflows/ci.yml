@@ -68,6 +68,13 @@ jobs:
           grep -q '^extension/agents/ai-dev-assistant.agent.md$' vsix-contents.txt
           grep -q '^extension/out/src/interactions/interactionHookRunner.js$' vsix-contents.txt
           grep -q '^extension/models/paraphrase-multilingual-minilm/model.onnx$' vsix-contents.txt
+          grep -q '^extension/media/ai-dev-assistant-icon.png$' vsix-contents.txt
+          grep -q '^extension/media/brain-circuit.svg$' vsix-contents.txt
+          grep -q '^extension/media/readme-architecture.png$' vsix-contents.txt
+          grep -q '^extension/media/readme-full-partial-none.png$' vsix-contents.txt
+          grep -q '^extension/media/readme-knowledge-lifecycle.png$' vsix-contents.txt
+          grep -q '^extension/media/readme-token-context.png$' vsix-contents.txt
+          grep -q '^extension/THIRD_PARTY_NOTICES.md$' vsix-contents.txt
           test ! -e node_modules/.bin/does-not-exist
       - name: Upload validation evidence
         if: always()

@@ -1,7 +1,7 @@
 {
   "name": "ai-dev-assistant",
-  "displayName": "AI Dev Assistant",
-  "description": "Custom Agent para GitHub Copilot com memória técnica local, busca semântica e reutilização de soluções.",
+  "displayName": "AI DEV ASSISTANT",
+  "description": "Hybrid Intelligence Architecture (HIA): Memória técnica inteligente e economia de tokens para GitHub Copilot.",
   "version": "0.1.15",
   "publisher": "ai-dev-assistant-local",
   "author": {
@@ -102,8 +102,8 @@
       "secondarySidebar": [
         {
           "id": "aiDevAssistant",
-          "title": "AI Dev Assistant",
-          "icon": "./media/assistant.svg"
+          "title": "AI DEV ASSISTANT",
+          "icon": "./media/brain-circuit.svg"
         }
       ]
     },
@@ -113,12 +113,12 @@
           "id": "aiDevAssistant.view",
           "name": "Chat",
           "type": "webview",
-          "icon": "./media/assistant.svg"
+          "icon": "./media/brain-circuit.svg"
         },
         {
           "id": "aiDevAssistant.control",
           "name": "Controle",
-          "icon": "./media/assistant.svg"
+          "icon": "./media/brain-circuit.svg"
         }
       ]
     },
@@ -242,5 +242,5 @@
     "mongodb": "6.21.0",
     "onnxruntime-web": "1.29.0"
   },
-  "icon": "media/ai-dev-assistant-icon-symbol.png"
+  "icon": "media/ai-dev-assistant-icon.png"
 }

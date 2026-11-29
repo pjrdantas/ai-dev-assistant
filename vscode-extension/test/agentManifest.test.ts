@@ -24,8 +24,43 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   const agentPath = manifest.contributes.chatAgents?.[0]?.path;
   const packageJson = await readFile(join(extensionRoot, 'package.json'), 'utf8');
   assert.ok(!manifest.contributes.commands?.some((command) => command.command === 'aiDevAssistant.queryLocalMemory'));
-  const packageManifest = JSON.parse(packageJson) as { readonly version?: string; readonly activationEvents?: readonly string[] };
+  const packageManifest = JSON.parse(packageJson) as { readonly version?: string; readonly icon?: string; readonly activationEvents?: readonly string[] };
   assert.equal(packageManifest.version, '0.1.15');
+  assert.equal(packageManifest.icon, 'media/ai-dev-assistant-icon.png');
+  const marketplaceIcon = await readFile(join(extensionRoot, packageManifest.icon!));
+  assert.equal(marketplaceIcon.toString('hex', 0, 8), '89504e470d0a1a0a');
+  assert.equal(marketplaceIcon.readUInt32BE(16), 512);
+  assert.equal(marketplaceIcon.readUInt32BE(20), 512);
+  const activityBarIcon = await readFile(join(extensionRoot, 'media', 'brain-circuit.svg'), 'utf8');
+  assert.match(activityBarIcon, /#60A5FA/i);
+  const visualResources = [
+    'ai-dev-assistant-icon.png',
+    'brain-circuit.svg',
+    'readme-architecture.png',
+    'readme-full-partial-none.png',
+    'readme-knowledge-lifecycle.png',
+    'readme-token-context.png',
+  ];
+  for (const resource of visualResources) {
+    await readFile(join(extensionRoot, 'media', resource));
+  }
+  const readmes = [
+    { path: join(extensionRoot, '..', 'README.md'), base: join(extensionRoot, '..'), prefix: 'vscode-extension/media/' },
+    { path: join(extensionRoot, 'README.md'), base: extensionRoot, prefix: 'media/' },
+  ];
+  for (const readme of readmes) {
+    const markup = await readFile(readme.path, 'utf8');
+    const references = [...markup.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/g)].map((match) => match[1]!);
+    for (const resource of visualResources.filter((item) => item.endsWith('.png') && item !== 'ai-dev-assistant-icon.png')) {
+      const expectedReference = `${readme.prefix}${resource}`;
+      assert.ok(references.includes(expectedReference), `${readme.path} must reference ${expectedReference}`);
+    }
+    const expectedProductIcon = `${readme.prefix}ai-dev-assistant-icon.png`;
+    assert.ok(references.includes(expectedProductIcon), `${readme.path} must reference ${expectedProductIcon}`);
+    for (const reference of references) {
+      await readFile(join(readme.base, reference));
+    }
+  }
   assert.ok(packageManifest.activationEvents?.includes('onView:aiDevAssistant.control'));
   assert.ok(packageManifest.activationEvents?.includes('onView:aiDevAssistant.view'));
   assert.ok(packageManifest.activationEvents?.includes('onCommand:aiDevAssistant.mongodbStatus'));
@@ -40,11 +75,11 @@ test('contribui o Custom Agent e as tools de memória sem restringir ferramentas
   assert.deepEqual(tools?.[1]?.inputSchema?.required, ['originalRequest', 'solution']);
   assert.equal(manifest.contributes.viewsContainers?.activitybar, undefined);
   assert.deepEqual(manifest.contributes.viewsContainers?.secondarySidebar, [
-    { id: 'aiDevAssistant', title: 'AI Dev Assistant', icon: './media/assistant.svg' },
+    { id: 'aiDevAssistant', title: 'AI DEV ASSISTANT', icon: './media/brain-circuit.svg' },
   ]);
   assert.deepEqual(manifest.contributes.views?.aiDevAssistant, [
-    { id: 'aiDevAssistant.view', name: 'Chat', type: 'webview', icon: './media/assistant.svg' },
-    { id: 'aiDevAssistant.control', name: 'Controle', icon: './media/assistant.svg' },
+    { id: 'aiDevAssistant.view', name: 'Chat', type: 'webview', icon: './media/brain-circuit.svg' },
+    { id: 'aiDevAssistant.control', name: 'Controle', icon: './media/brain-circuit.svg' },
   ]);
   assert.equal(manifest.contributes.configuration?.properties?.['aiDevAssistant.mongodb.uri']?.default, 'mongodb://127.0.0.1:27017');
   assert.equal(manifest.contributes.configuration?.properties?.['aiDevAssistant.mongodb.database']?.default, 'ai_dev_assistant_v2');
